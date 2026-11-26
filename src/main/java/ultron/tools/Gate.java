@@ -1,0 +1,415 @@
+package ultron.tools;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
+import ultron.llm.OpenRouter;
+
+/**
+ * A trava. O modelo só pede; quem age é este código, e só depois de um "sim" do Approver.
+ *
+ * Camadas, nesta ordem:
+ *  1. Regras fixas: recusa sem perguntar o que tocar segredos ou usar rotas de fuga conhecidas.
+ *  2. Confirmação humana mostrando exatamente o que vai rodar (a trava principal).
+ *  3. Sandbox (bwrap) em todo processo lançado:
+ *     - segredos (chaves, chaveiros, navegadores, tokens, a chave do Ultron) aparecem vazios;
+ *     - o próprio Ultron, a memória e os arquivos que executam sozinhos ficam só leitura;
+ *     - as pastas acima deles são montadas sobre si mesmas, para não poderem ser renomeadas
+ *       (renomear a mãe e recriar a pasta por fora furaria a proteção);
+ *     - PIDs isolados; comandos também não veem a sessão gráfica nem o D-Bus.
+ *  4. Depois de cada comando: o que ele criou em caminho protegido que não existia é apagado.
+ *
+ * As ferramentas são métodos privados: não existe outro caminho para executá-las.
+ */
+public final class Gate {
+    private static final int MAX_OUTPUT = 12_000;
+    private static final int COMMAND_TIMEOUT_S = 60;
+
+    private static final Set<String> INTERPRETERS = Set.of(
+            "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "nu", "xonsh",
+            "python", "python3", "perl", "ruby", "node", "deno", "bun", "lua", "php", "java", "jshell",
+            "env", "sudo", "doas", "pkexec", "su", "run0", "xargs", "nohup", "setsid", "timeout", "nice",
+            "bwrap", "flatpak", "flatpak-spawn", "systemd-run", "hyprctl", "dbus-send", "busctl", "gdbus",
+            "crontab", "at", "secret-tool", "kwallet-query", "gpg", "ssh", "curl", "wget");
+    private static final Set<String> TERMINALS = Set.of(
+            "kitty", "foot", "footclient", "alacritty", "wezterm", "ghostty", "konsole", "gnome-terminal",
+            "xterm", "urxvt", "st", "terminator", "tilix", "xfce4-terminal");
+    /** Rotas para executar algo fora da sandbox ou com outros privilégios. */
+    private static final Pattern ESCAPES = Pattern.compile(
+            "\\b(sudo|doas|pkexec|run0|su|hyprctl|systemd-run|systemctl|dbus-send|busctl|gdbus|crontab|at|chattr|nsenter|flatpak-spawn|secret-tool|kwallet-query)\\b");
+    private static final Pattern APP_NAME = Pattern.compile("[A-Za-z0-9._+-]+");
+
+    private final Approver approver;
+    private final Path home = Path.of(System.getProperty("user.home"));
+    private final List<Path> readOnly;   // Ultron, memória, autoexecutáveis
+    private final List<Path> hidden;     // segredos
+    private final Set<String> guiApps;   // executáveis com atalho .desktop
+
+    public Gate(Approver approver, List<Path> extraReadOnly, List<Path> extraHidden) {
+        this.approver = approver;
+        List<Path> ro = new ArrayList<>(extraReadOnly);
+        ro.addAll(Policy.autorun(home));
+        List<Path> hid = new ArrayList<>(extraHidden);
+        hid.addAll(Policy.secrets(home));
+        this.readOnly = ro.stream().map(Gate::real).distinct().toList();
+        this.hidden = hid.stream().map(Gate::real).distinct().toList();
+        this.guiApps = desktopApps();
+    }
+
+    // ------------------------------------------------------------------ definições para o modelo
+
+    public ArrayNode definitions() {
+        ArrayNode tools = OpenRouter.JSON.createArrayNode();
+        tool(tools, "abrir_aplicativo",
+                "Abre um aplicativo gráfico instalado (que tenha atalho no menu). Pede permissão a Gustavo antes.",
+                Map.of("app", str("nome do executável, ex.: firefox, nautilus, code"),
+                       "argumentos", arr("argumentos opcionais, ex.: uma URL ou um caminho"),
+                       "motivo", str("por que você quer fazer isso, em uma frase")),
+                List.of("app", "motivo"));
+        tool(tools, "ler_arquivo",
+                "Lê um arquivo de texto. Pede permissão a Gustavo antes. Credenciais são recusadas.",
+                Map.of("caminho", str("caminho do arquivo; ~ vale para a home"),
+                       "motivo", str("por que você quer ler, em uma frase")),
+                List.of("caminho", "motivo"));
+        tool(tools, "rodar_comando",
+                "Roda um comando bash e devolve a saída. Sem interface gráfica, sem D-Bus, limite de 60 s. "
+                        + "Credenciais aparecem vazias; arquivos de inicialização e o próprio Ultron são só leitura. "
+                        + "Pede permissão a Gustavo antes, mostrando o comando exato.",
+                Map.of("comando", str("comando bash"),
+                       "pasta", str("pasta onde rodar; padrão: a home"),
+                       "motivo", str("por que você quer rodar, em uma frase")),
+                List.of("comando", "motivo"));
+        return tools;
+    }
+
+    // ------------------------------------------------------------------ entrada única
+
+    /** Executa um pedido de ferramenta. Devolve o texto que volta para o modelo. */
+    public String handle(String name, JsonNode args) {
+        try {
+            return switch (name) {
+                case "abrir_aplicativo" -> openApp(args);
+                case "ler_arquivo" -> readFile(args);
+                case "rodar_comando" -> runCommand(args);
+                default -> "Ferramenta desconhecida: " + name;
+            };
+        } catch (Blocked b) {
+            return "Bloqueado pela trava (Gustavo nem foi consultado): " + b.getMessage();
+        } catch (Exception e) {
+            return "Erro: " + e.getMessage();
+        }
+    }
+
+    private static final class Blocked extends Exception {
+        Blocked(String msg) { super(msg); }
+    }
+
+    // ------------------------------------------------------------------ ferramentas
+
+    private String openApp(JsonNode a) throws Exception {
+        String app = a.path("app").asString("").strip();
+        List<String> args = new ArrayList<>();
+        for (JsonNode n : a.path("argumentos")) args.add(n.asString());
+
+        if (!APP_NAME.matcher(app).matches()) throw new Blocked("nome de aplicativo inválido: " + app);
+        if (INTERPRETERS.contains(app) || app.startsWith("python")) throw new Blocked(app + " não é um aplicativo gráfico; use rodar_comando");
+        if (TERMINALS.contains(app) && !args.isEmpty()) throw new Blocked("terminal só pode ser aberto sem argumentos");
+        if (!guiApps.contains(app)) throw new Blocked(app + " não tem atalho de aplicativo no sistema");
+        Path exe = which(app);
+        if (exe == null) return "Não encontrei o aplicativo '" + app + "' no PATH.";
+        for (String arg : args) guardText(arg);
+
+        List<String> cmd = new ArrayList<>(List.of(exe.toString()));
+        cmd.addAll(args);
+        Proposal p = new Proposal("abrir_aplicativo", a.path("motivo").asString(""), List.of(
+                "$ " + shellQuote(cmd),
+                "sandbox: credenciais ocultas; Ultron e inicialização só leitura"));
+        if (!approver.approve(p)) return "Gustavo negou.";
+
+        List<String> argv = new ArrayList<>(List.of("setsid", "-f"));
+        argv.addAll(sandbox(false));
+        argv.add("--");
+        argv.addAll(cmd);
+        ProcessBuilder pb = new ProcessBuilder(argv)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD);
+        cleanEnv(pb);
+        int code = pb.start().waitFor();
+        return code == 0 ? "Aberto: " + app : "Falhou ao abrir " + app + " (código " + code + ").";
+    }
+
+    private String readFile(JsonNode a) throws Exception {
+        String raw = a.path("caminho").asString("").strip();
+        if (raw.isEmpty()) return "Caminho vazio.";
+        Path path = expand(raw);
+        if (!Files.exists(path)) return "Arquivo não existe: " + path;
+        Path realPath = path.toRealPath(); // resolve links: um atalho não fura a trava
+        for (Path h : hidden) if (realPath.startsWith(h)) throw new Blocked("área de credenciais: " + h);
+        if (Policy.SECRET_NAMES.matcher(realPath.getFileName().toString()).matches()
+                || Policy.SECRET_NAMES.matcher(path.getFileName().toString()).matches()) {
+            throw new Blocked("o nome indica credencial: " + realPath.getFileName());
+        }
+        if (!Files.isRegularFile(realPath)) return "Não é um arquivo: " + realPath;
+
+        long size = Files.size(realPath);
+        Proposal p = new Proposal("ler_arquivo", a.path("motivo").asString(""), List.of(
+                "ler: " + realPath + "  (" + size + " bytes" + (size > MAX_OUTPUT ? ", só o começo" : "") + ")"));
+        if (!approver.approve(p)) return "Gustavo negou.";
+
+        byte[] bytes;
+        try (var in = Files.newInputStream(realPath)) { bytes = in.readNBytes(MAX_OUTPUT); }
+        String text = new String(bytes, StandardCharsets.UTF_8);
+        if (text.indexOf('\0') >= 0) return "Arquivo binário; não vou despejar isso na conversa.";
+        return size > MAX_OUTPUT ? text + "\n[... cortado em " + MAX_OUTPUT + " de " + size + " bytes]" : text;
+    }
+
+    private String runCommand(JsonNode a) throws Exception {
+        String command = a.path("comando").asString("").strip();
+        if (command.isEmpty()) return "Comando vazio.";
+        guardText(command);
+        if (ESCAPES.matcher(command).find()) throw new Blocked("o comando usa uma rota de fuga da sandbox ou de privilégio");
+
+        String dir = a.path("pasta").asString("").strip();
+        Path cwd = dir.isEmpty() ? home : expand(dir);
+        if (!Files.isDirectory(cwd)) return "Pasta não existe: " + cwd;
+        for (Path h : hidden) if (real(cwd).startsWith(h)) throw new Blocked("pasta de credenciais: " + h);
+
+        Proposal p = new Proposal("rodar_comando", a.path("motivo").asString(""), List.of(
+                "$ " + command,
+                "em: " + cwd,
+                "sandbox: credenciais ocultas; Ultron e inicialização só leitura; sem sessão gráfica; limite " + COMMAND_TIMEOUT_S + "s"));
+        if (!approver.approve(p)) return "Gustavo negou.";
+
+        Set<Path> absentBefore = absentProtected();
+        List<String> argv = new ArrayList<>(sandbox(true));
+        argv.addAll(List.of("--chdir", cwd.toString(), "--", "bash", "-c", command));
+        Path out = Files.createTempFile("ultron-cmd", ".out");
+        try {
+            ProcessBuilder pb = new ProcessBuilder(argv).redirectErrorStream(true).redirectOutput(out.toFile());
+            pb.redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")));
+            cleanEnv(pb);
+            Process proc = pb.start();
+            boolean done = proc.waitFor(COMMAND_TIMEOUT_S, TimeUnit.SECONDS);
+            if (!done) { proc.destroyForcibly(); proc.waitFor(5, TimeUnit.SECONDS); }
+            // --unshare-pid: quando o bwrap sai, tudo o que o comando deixou rodando morre junto
+            String undone = undoCreations(absentBefore);
+            String output = Files.readString(out, StandardCharsets.UTF_8);
+            if (output.length() > MAX_OUTPUT) output = output.substring(0, MAX_OUTPUT) + "\n[... saída cortada]";
+            return (done ? "código de saída " + proc.exitValue() : "interrompido após " + COMMAND_TIMEOUT_S + "s")
+                    + "\n" + output + undone;
+        } finally {
+            Files.deleteIfExists(out);
+        }
+    }
+
+    // ------------------------------------------------------------------ sandbox e regras
+
+    private List<String> sandbox(boolean isolateSession) {
+        List<String> b = new ArrayList<>(List.of("bwrap", "--dev-bind", "/", "/", "--unshare-pid", "--proc", "/proc"));
+        if (isolateSession) {
+            b.add("--die-with-parent");
+            String runtime = System.getenv("XDG_RUNTIME_DIR"); // Hyprland, D-Bus, systemd --user, chaveiro
+            if (runtime != null && Files.isDirectory(Path.of(runtime))) b.addAll(List.of("--tmpfs", runtime));
+        }
+        // 1. pastas acima das protegidas: montadas sobre si mesmas (graváveis, mas não renomeáveis)
+        for (Path anc : ancestors()) b.addAll(List.of("--bind", anc.toString(), anc.toString()));
+        // 2. protegidas, das mais rasas para as mais fundas
+        record Mount(Path path, boolean hide) {}
+        List<Mount> mounts = new ArrayList<>();
+        readOnly.forEach(p -> mounts.add(new Mount(p, false)));
+        hidden.forEach(p -> mounts.add(new Mount(p, true)));
+        mounts.sort(Comparator.comparingInt(m -> m.path().getNameCount()));
+        for (Mount m : mounts) {
+            Path p = m.path();
+            if (!Files.exists(p, LinkOption.NOFOLLOW_LINKS)) continue;
+            String s = p.toString();
+            if (!m.hide()) b.addAll(List.of("--ro-bind", s, s));
+            else if (Files.isDirectory(p)) b.addAll(List.of("--tmpfs", s, "--remount-ro", s));
+            else b.addAll(List.of("--ro-bind", "/dev/null", s));
+        }
+        return b;
+    }
+
+    /** Pastas da home acima de algo protegido que exista. */
+    private Set<Path> ancestors() {
+        Set<Path> protectedSet = new HashSet<>(readOnly);
+        protectedSet.addAll(hidden);
+        TreeSet<Path> out = new TreeSet<>(Comparator.comparingInt(Path::getNameCount).thenComparing(Path::toString));
+        for (Path p : protectedSet) {
+            if (!Files.exists(p, LinkOption.NOFOLLOW_LINKS) || !p.startsWith(home)) continue;
+            for (Path anc = p.getParent(); anc != null && anc.startsWith(home) && !anc.equals(home); anc = anc.getParent()) {
+                if (!protectedSet.contains(anc)) out.add(anc);
+            }
+        }
+        return out;
+    }
+
+    private Set<Path> absentProtected() {
+        Set<Path> out = new LinkedHashSet<>();
+        for (Path p : readOnly) if (!Files.exists(p, LinkOption.NOFOLLOW_LINKS)) out.add(p);
+        for (Path p : hidden) if (!Files.exists(p, LinkOption.NOFOLLOW_LINKS)) out.add(p);
+        return out;
+    }
+
+    /** Apaga o que o comando criou em caminhos protegidos que não existiam antes. */
+    private String undoCreations(Set<Path> absentBefore) {
+        List<String> removed = new ArrayList<>();
+        for (Path p : absentBefore) {
+            if (!Files.exists(p, LinkOption.NOFOLLOW_LINKS)) continue;
+            try {
+                deleteTree(p);
+                removed.add(p.toString());
+            } catch (IOException e) {
+                removed.add(p + " (NÃO consegui apagar: " + e.getMessage() + ")");
+            }
+        }
+        if (removed.isEmpty()) return "";
+        String msg = "A trava desfez o que o comando criou em área protegida: " + String.join(", ", removed);
+        System.err.println("\n[" + msg + "]");
+        return "\n[" + msg + "]";
+    }
+
+    private static void deleteTree(Path p) throws IOException {
+        BasicFileAttributes attrs = Files.readAttributes(p, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (attrs.isDirectory()) {
+            try (Stream<Path> children = Files.list(p)) {
+                for (Path c : children.toList()) deleteTree(c);
+            }
+        }
+        Files.delete(p); // links são apagados, nunca seguidos
+    }
+
+    /** Recusa texto que cite segredos (por caminho absoluto, ~ ou $HOME). */
+    private void guardText(String text) throws Blocked {
+        String t = text.replace("${HOME}", home.toString()).replace("$HOME", home.toString());
+        t = t.replaceAll("(^|[\\s'\"=:])~(?=/|$|[\\s'\"])", "$1" + Matcher.quoteReplacement(home.toString()));
+        for (Path p : hidden) {
+            String s = p.toString();
+            int i = t.indexOf(s);
+            while (i >= 0) {
+                int end = i + s.length();
+                // cita o caminho inteiro (não só um prefixo: ".ssh" não bloqueia ".sshrc")
+                if (end == t.length() || "/ \t\n'\";|&)<>*?[{".indexOf(t.charAt(end)) >= 0) {
+                    throw new Blocked("cita uma área de credenciais: " + p);
+                }
+                i = t.indexOf(s, i + 1);
+            }
+        }
+    }
+
+    private static void cleanEnv(ProcessBuilder pb) {
+        Map<String, String> env = pb.environment();
+        env.keySet().removeIf(k -> {
+            String u = k.toUpperCase();
+            return u.startsWith("OPENROUTER") || u.startsWith("ULTRON")
+                    || u.contains("API_KEY") || u.contains("TOKEN") || u.contains("SECRET") || u.contains("PASSWORD")
+                    || u.equals("SSH_AUTH_SOCK") || u.equals("GPG_AGENT_INFO");
+        });
+    }
+
+    /** Executáveis citados no Exec= de algum atalho .desktop. */
+    private Set<String> desktopApps() {
+        List<Path> dirs = new ArrayList<>();
+        dirs.add(home.resolve(".local/share/applications"));
+        dirs.add(home.resolve(".local/share/flatpak/exports/share/applications"));
+        String xdg = System.getenv().getOrDefault("XDG_DATA_DIRS", "/usr/local/share:/usr/share");
+        for (String d : xdg.split(":")) if (!d.isBlank()) dirs.add(Path.of(d, "applications"));
+        Set<String> apps = new HashSet<>();
+        for (Path dir : dirs) {
+            if (!Files.isDirectory(dir)) continue;
+            try (Stream<Path> files = Files.list(dir)) {
+                for (Path f : files.filter(x -> x.toString().endsWith(".desktop")).toList()) {
+                    for (String line : Files.readAllLines(f, StandardCharsets.UTF_8)) {
+                        if (!line.startsWith("Exec=")) continue;
+                        String first = execTarget(line.substring(5));
+                        if (first != null) apps.add(first);
+                    }
+                    // apps Flatpak: o id exportado em exports/bin
+                    if (dir.toString().contains("flatpak")) apps.add(f.getFileName().toString().replace(".desktop", ""));
+                }
+            } catch (Exception ignored) {}
+        }
+        apps.removeAll(INTERPRETERS);
+        return apps;
+    }
+
+    private static String execTarget(String exec) {
+        for (String tok : exec.strip().split("\\s+")) {
+            tok = tok.replace("\"", "");
+            if (tok.isEmpty() || tok.contains("=")) continue; // VAR=valor
+            String name = Path.of(tok).getFileName().toString();
+            if (name.equals("env")) continue;
+            return name;
+        }
+        return null;
+    }
+
+    private Path expand(String raw) {
+        if (raw.equals("~")) return home;
+        if (raw.startsWith("~/")) return home.resolve(raw.substring(2)).normalize();
+        Path p = Path.of(raw);
+        return (p.isAbsolute() ? p : home.resolve(p)).normalize();
+    }
+
+    private static Path which(String app) {
+        for (String dir : System.getenv().getOrDefault("PATH", "").split(File.pathSeparator)) {
+            Path candidate = Path.of(dir, app);
+            if (Files.isRegularFile(candidate) && Files.isExecutable(candidate)) return candidate;
+        }
+        return null;
+    }
+
+    private static Path real(Path p) {
+        try { return p.toAbsolutePath().normalize().toRealPath(); }
+        catch (IOException e) { return p.toAbsolutePath().normalize(); }
+    }
+
+    private static String shellQuote(List<String> argv) {
+        return argv.stream()
+                .map(s -> s.matches("[A-Za-z0-9._/:=@%+,-]+") ? s : "'" + s.replace("'", "'\\''") + "'")
+                .collect(Collectors.joining(" "));
+    }
+
+    // ------------------------------------------------------------------ JSON schema
+
+    private static void tool(ArrayNode tools, String name, String desc, Map<String, ObjectNode> props, List<String> required) {
+        ObjectNode fn = tools.addObject().put("type", "function").putObject("function");
+        fn.put("name", name).put("description", desc);
+        ObjectNode params = fn.putObject("parameters").put("type", "object");
+        params.set("properties", OpenRouter.JSON.valueToTree(new LinkedHashMap<>(props)));
+        ArrayNode req = params.putArray("required");
+        required.forEach(req::add);
+    }
+
+    private static ObjectNode str(String desc) {
+        return OpenRouter.JSON.createObjectNode().put("type", "string").put("description", desc);
+    }
+
+    private static ObjectNode arr(String desc) {
+        ObjectNode n = OpenRouter.JSON.createObjectNode().put("type", "array").put("description", desc);
+        n.putObject("items").put("type", "string");
+        return n;
+    }
+}
