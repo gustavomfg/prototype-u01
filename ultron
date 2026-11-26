@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Compila (se o código mudou) e roda o Ultron. Uso: ./ultron
+set -euo pipefail
+cd "$(dirname "$0")"
+JAR=target/ultron.jar
+if [[ ! -f $JAR ]] || [[ -n $(find src pom.xml -newer "$JAR" -print -quit) ]]; then
+  ./mvnw -q -DskipTests package
+fi
+exec java --enable-native-access=ALL-UNNAMED -jar "$JAR" "$@"
