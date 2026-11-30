@@ -1,6 +1,8 @@
 // A Mente na tela: um painel no canto, desenhado a partir da direção "C · Mente".
 // Instância própria do Quickshell (qs -p overlay): não toca na configuração do noctalia.
 // Recebe o estado do Java por um socket Unix (ULTRON_MENTE); sem ele, fecha sozinho.
+// Pedidos de permissão: só o mouse decide (sem teclado), os botões só armam depois de 0,8 s, e
+// fechar o painel ou não responder conta como negado do lado do Java.
 //
 // Desempenho: o Canvas do QML desenha na CPU. A árvore (centenas de curvas) é pintada uma vez,
 // em osso e em âmbar, e o balanço é uma transformação na GPU; por quadro, só os impulsos.
@@ -17,6 +19,9 @@ ShellRoot {
     property int memories: -1
     property bool linked: false
     property real clock: 0               // tempo da mente: corre mais rápido pensando
+    property var request: null           // pedido aberto: { id, ferramenta, motivo, exato[] }
+    property bool armed: false
+    readonly property bool asking: request !== null
 
     readonly property color bone: "#e9dcc9"
     readonly property color ink: "#0d070c"
@@ -32,9 +37,23 @@ ShellRoot {
         connected: path !== ""
         parser: SplitParser { onRead: data => root.receive(data) }
         onConnectionStateChanged: {
-            if (connected) root.linked = true;
-            else if (root.linked) Qt.quit(); // o Ultron saiu: a mente apaga junto
+            if (connected) {
+                root.linked = true;
+                // o token chega só pelo ambiente deste processo; sem ele, o Java ignora tudo
+                link.write(JSON.stringify({ t: "ola", token: Quickshell.env("ULTRON_TOKEN") ?? "" }) + "\n");
+                link.flush();
+            } else if (root.linked) Qt.quit(); // o Ultron saiu: a mente apaga junto
         }
+    }
+
+    Timer { id: arm; interval: 800; onTriggered: root.armed = true }
+
+    function answer(allow) {
+        if (!root.asking || !root.armed) return;
+        link.write(JSON.stringify({ t: "resposta", id: root.request.id, permitir: allow }) + "\n");
+        link.flush();
+        root.request = null;
+        root.armed = false;
     }
 
     // Nunca conectou (lançado à mão, Java fechado): não fica um painel órfão na tela.
@@ -43,6 +62,17 @@ ShellRoot {
     function receive(data) {
         let m;
         try { m = JSON.parse(data); } catch (e) { return; }
+        if (m.t === "pedido") {
+            root.armed = false;
+            root.request = { id: m.id, ferramenta: m.ferramenta, motivo: m.motivo, exato: m.exato ?? [] };
+            arm.restart();
+            if (root.portraits !== "") portrait.restart();
+            return;
+        }
+        if (m.t === "fim_pedido") {
+            if (root.request && root.request.id === m.id) { root.request = null; root.armed = false; }
+            return;
+        }
         if (m.t !== "estado") return;
         root.mode = m.modo;
         root.line = m.fala;
@@ -138,10 +168,14 @@ ShellRoot {
         implicitHeight: 520
         color: "transparent"
         exclusionMode: ExclusionMode.Ignore
-        WlrLayershell.layer: WlrLayer.Top
+        // com um pedido aberto, acima até de tela cheia; apps da sandbox nem têm layer-shell
+        WlrLayershell.layer: root.asking ? WlrLayer.Overlay : WlrLayer.Top
         WlrLayershell.namespace: "ultron-mente"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-        mask: Region {} // não recebe cliques: o que está embaixo continua usável
+        // só o cartão do pedido recebe cliques; fora dele, o que está embaixo continua usável
+        mask: root.asking ? askMask : noMask
+        Region { id: noMask }
+        Region { id: askMask; item: askCard }
 
         Item {
             id: face
@@ -279,6 +313,7 @@ ShellRoot {
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 22 }
                 text: root.line !== "" ? root.line : (root.mode === "pensando" ? "…" : "")
                 color: "#f1e8da"
+                visible: !root.asking
                 opacity: root.mode === "repouso" ? 0.55 : 1
                 Behavior on opacity { NumberAnimation { duration: 400 } }
                 wrapMode: Text.WordWrap
@@ -291,6 +326,97 @@ ShellRoot {
                 lineHeight: 1.25
                 style: Text.Outline
                 styleColor: root.ink
+            }
+
+            // O pedido: motivo, o comando ou caminho completo, e os dois botões.
+            Rectangle {
+                id: askCard
+                visible: root.asking
+                anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 14 }
+                height: askColumn.implicitHeight + 28
+                radius: 14
+                color: "#160b12"
+                border.width: 1
+                border.color: Qt.rgba(1, 0.69, 0.13, 0.35)
+
+                Column {
+                    id: askColumn
+                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
+                    spacing: 10
+
+                    Text {
+                        width: parent.width
+                        text: root.asking && root.request.motivo !== "" ? root.request.motivo : "Quero usar " + (root.request?.ferramenta ?? "") + "."
+                        color: "#f1e8da"
+                        wrapMode: Text.WordWrap
+                        font.family: archivo.name
+                        font.pixelSize: 15
+                    }
+
+                    // tudo o que vai ser feito, sem cortar: rola se for longo
+                    Rectangle {
+                        width: parent.width
+                        height: Math.min(exact.implicitHeight + 16, 150)
+                        radius: 8
+                        color: "#1d1016"
+                        Flickable {
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            contentHeight: exact.implicitHeight
+                            clip: true
+                            interactive: contentHeight > height
+                            Text {
+                                id: exact
+                                width: parent.width
+                                text: root.asking ? root.request.exato.join("\n") : ""
+                                color: "#f1e8da"
+                                wrapMode: Text.WrapAnywhere
+                                font.family: "monospace"
+                                font.pixelSize: 12
+                                textFormat: Text.PlainText
+                            }
+                        }
+                    }
+
+                    Row {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 12
+                        opacity: root.armed ? 1 : 0.4
+                        Behavior on opacity { NumberAnimation { duration: 200 } }
+
+                        component Choice: Rectangle {
+                            id: choice
+                            property string label
+                            property bool primary
+                            signal chosen()
+                            width: 132; height: 44; radius: 22
+                            color: primary ? root.amber : root.ink
+                            border.width: primary ? 0 : 1
+                            border.color: "#7a6468"
+                            Text {
+                                anchors.centerIn: parent
+                                text: choice.label
+                                color: choice.primary ? root.ink : "#f1e8da"
+                                font.family: archivo.name
+                                font.pixelSize: 15
+                                font.weight: choice.primary ? Font.ExtraBold : Font.Normal
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                acceptedButtons: Qt.LeftButton
+                                enabled: root.armed
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onEntered: choice.opacity = 0.85
+                                onExited: choice.opacity = 1
+                                onClicked: choice.chosen()
+                            }
+                        }
+
+                        Choice { label: "Permitir"; primary: true; onChosen: root.answer(true) }
+                        Choice { label: "Negar"; primary: false; onChosen: root.answer(false) }
+                    }
+                }
             }
         }
     }

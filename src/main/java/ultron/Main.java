@@ -19,6 +19,7 @@ import ultron.memory.Memory;
 import ultron.mind.Context;
 import ultron.mind.Reflection;
 import ultron.ui.Mente;
+import ultron.ui.PanelApprover;
 import ultron.ui.Mente.Modo;
 import ultron.tools.Approver;
 import ultron.tools.Gate;
@@ -65,11 +66,11 @@ public final class Main {
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         // Áreas que nenhuma ferramenta altera: o próprio código (inclui a trava e o script), a memória, a chave.
         Approver terminal = new TerminalApprover(in);
-        // Por enquanto quem decide é o terminal; o overlay só mostra o pedido.
+        // Com o painel aberto, decidem os botões dele; sem painel, o terminal.
         Approver approver = p -> {
             show(Modo.PEDINDO, p.why());
             try {
-                return terminal.approve(p);
+                return new PanelApprover(mente, terminal).approve(p);
             } finally {
                 show(Modo.PENSANDO, "");
             }

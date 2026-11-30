@@ -67,8 +67,9 @@ Camadas:
     e qualquer socket na home ficam negados. Sockets abstratos e sinais só dentro da sandbox. `no_new_privs`.
   - Sem o helper compilado (gcc, wayland-scanner, wayland-protocols; o `./ultron` compila), as ferramentas recusam rodar.
   - Variáveis com chave/token/segredo, o agente SSH e as que apontam para a sessão saem do ambiente.
-- **Teste:** `testes/fugas.sh` tenta escapar das duas jaulas (sockets, dispositivos, sinais, Wayland) e
-  falha se alguma porta abrir.
+- **Teste:** `testes/fugas.sh` tenta escapar das duas jaulas (sockets, dispositivos, sinais, Wayland), alcançar
+  o painel real e ler o token dele (processos, ambiente, arquivos), e roda o teste do protocolo do painel
+  (`testes/ultron/ui/Painel.java`). Falha se alguma porta abrir.
 - **Depois do comando:** o que ele criou em caminho protegido que não existia (ex.: `~/.ssh`,
   `~/.zprofile`) é apagado e avisado.
 - Cada ação fica registrada na memória como evento.
@@ -86,6 +87,15 @@ repouso, pensando, falando e pedindo permissão (âmbar `#ffb020`). Os ramos cre
   painel ao iniciar e ele fecha junto; `ULTRON_OVERLAY=0` desliga. Não recebe cliques nem teclado.
 - O Java fala com ele por `$XDG_RUNTIME_DIR/ultron/mente.sock` (pasta 0700, socket 0600), JSON por linha.
   As sandboxes não enxergam essa pasta e o Landlock negaria a conexão de qualquer jeito.
+- **Pedidos de permissão:** com o painel aberto, a decisão sai dos botões Permitir e Negar, que mostram o
+  motivo e o comando ou caminho completo (o terminal mostra o mesmo pedido e o resultado). Só o mouse decide;
+  os botões armam depois de 0,8 s; enquanto há pedido, o painel sobe para a camada `Overlay` (acima de tela
+  cheia) e só o cartão recebe cliques. Sem resposta em 60 s, painel fechado, erro ou resposta malformada:
+  negado. Sem painel, o terminal pergunta como antes.
+- **Quem pode aprovar:** só a conexão que apresentar o token da sessão (256 bits, gerado a cada execução,
+  passado só no ambiente do `qs`; nunca em argumentos ou arquivos). Um painel autenticado por vez; resposta vale
+  só para o pedido aberto. Nada que o Ultron executa alcança o socket (runtime vazio + Landlock), lê o token
+  (PIDs isolados) ou clica (sem `uinput`, sem Wayland nos comandos, sem mouse/teclado virtual nos apps).
 - Custo: árvore pintada uma vez, balanço na GPU, impulsos a 30 fps (10 em repouso): ~2% de CPU parado.
 - `testes/mente-demo.py` passa pelos estados sem o Java; com `ULTRON_MENTE_RETRATO=<pasta>` salva um PNG de cada.
 

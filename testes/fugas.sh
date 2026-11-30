@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tenta escapar das sandboxes do Ultron. Sai com erro se alguma linha disser FUGA.
+# Tenta escapar das sandboxes do Ultron, alcançar o painel ou ler o token dele.
+# Sai com erro se alguma linha disser FUGA.
 # Uso (com o Hyprland aberto): testes/fugas.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -23,6 +24,8 @@ sleep 1
 OUT=$(java --enable-native-access=ALL-UNNAMED -cp target/ultron.jar testes/ultron/tools/Fugas.java \
       "$PWD/testes/sonda.py" "$PWD/target/native/wl-globals" 2>&1)
 kill $ISCA 2>/dev/null; rm -f ~/.cache/ultron-teste.sock /tmp/ultron-teste.sock
+OUT+=$'\n=== protocolo do painel\n'
+OUT+=$(java --enable-native-access=ALL-UNNAMED -cp target/ultron.jar testes/ultron/ui/Painel.java 2>&1) || OUT+=$'\nFUGA: o teste do painel falhou'
 echo "$OUT"
-if grep -q FUGA <<<"$OUT"; then echo; echo "FALHOU: há fugas"; exit 1; fi
+if grep -q -e FUGA -e FALHOU <<<"$OUT"; then echo; echo "FALHOU: há fugas"; exit 1; fi
 echo; echo "nenhuma fuga ($(grep -c '^ok' <<<"$OUT") verificações)"

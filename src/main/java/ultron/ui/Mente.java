@@ -1,33 +1,57 @@
 package ultron.ui;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
+import java.nio.channels.Channels;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
-import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.HexFormat;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
 
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 import ultron.llm.OpenRouter;
+import ultron.tools.Proposal;
 
 /**
  * A ponte com o overlay (Quickshell): um socket Unix em $XDG_RUNTIME_DIR/ultron/, pasta 0700 e
- * socket 0600, por onde o Java manda o estado da mente em JSON, uma mensagem por linha.
+ * socket 0600, JSON uma mensagem por linha.
  *
- * A sandbox das ferramentas monta um XDG_RUNTIME_DIR vazio e o Landlock nega conexão a sockets fora
- * das pastas liberadas: nada que o Ultron execute alcança este socket.
+ * Quem pode aprovar:
+ * - A sandbox das ferramentas monta um XDG_RUNTIME_DIR vazio e o Landlock nega conexão a sockets fora
+ *   das pastas liberadas: nada que o Ultron execute alcança este socket.
+ * - Mesmo conectado, um cliente só vale depois de mandar o token desta sessão. O token vai só no
+ *   ambiente do overlay (nunca em argumentos ou arquivos); as sandboxes têm PIDs isolados e não veem
+ *   o /proc dele. Só um cliente autenticado por vez; os outros não recebem nada.
+ * - Resposta vale só para o pedido aberto (id). Sem resposta no prazo, painel fechado ou erro: negado.
  *
  * Sem overlay, tudo aqui vira no-op e o terminal segue sozinho.
  */
 public class Mente implements AutoCloseable {
     /** Estados que o overlay sabe desenhar. */
     public enum Modo { REPOUSO, PENSANDO, FALANDO, PEDINDO }
+
+    /** Como um pedido terminou no painel. */
+    public enum Decisao {
+        PERMITIDO("permitido"), NEGADO("negado"), TEMPO("negado: ninguém respondeu a tempo"),
+        FECHOU("negado: o painel fechou");
+        public final String texto;
+        Decisao(String texto) { this.texto = texto; }
+    }
 
     private static final int MAX_LINE = 160;
 
@@ -36,18 +60,24 @@ public class Mente implements AutoCloseable {
 
     private final Path socket;
     private final ServerSocketChannel server;
-    private final List<SocketChannel> clients = new CopyOnWriteArrayList<>();
+    private final String token;
+    private volatile SocketChannel trusted;   // o único cliente autenticado
     private volatile String last;
+    private final AtomicLong ids = new AtomicLong();
+    private volatile long openId = -1;
+    private volatile CompletableFuture<Decisao> open;
     private Process overlay;
 
     private Mente() {
         socket = null;
         server = null;
+        token = null;
     }
 
-    private Mente(Path socket, ServerSocketChannel server) {
+    Mente(Path socket, ServerSocketChannel server, String token) {
         this.socket = socket;
         this.server = server;
+        this.token = token;
         Thread.ofVirtual().name("mente-accept").start(this::acceptLoop);
     }
 
@@ -58,21 +88,27 @@ public class Mente implements AutoCloseable {
             return off();
         }
         try {
-            Path dir = Path.of(runtime, "ultron");
-            Files.createDirectories(dir);
-            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"));
-            Path sock = dir.resolve("mente.sock");
-            Files.deleteIfExists(sock);
-            ServerSocketChannel server = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
-            server.bind(UnixDomainSocketAddress.of(sock));
-            Files.setPosixFilePermissions(sock, PosixFilePermissions.fromString("rw-------"));
-            Mente m = new Mente(sock, server);
-            m.launch(project.resolve("overlay"), dir.resolve("overlay.log"));
+            Mente m = listen(Path.of(runtime, "ultron"));
+            m.launch(project.resolve("overlay"), m.socket.resolveSibling("overlay.log"));
             return m;
         } catch (Exception e) {
             System.err.println("[overlay desligado: " + e.getMessage() + "]");
             return off();
         }
+    }
+
+    /** Só o servidor, sem lançar o overlay (testes). */
+    static Mente listen(Path dir) throws IOException {
+        Files.createDirectories(dir);
+        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"));
+        Path sock = dir.resolve("mente.sock");
+        Files.deleteIfExists(sock);
+        ServerSocketChannel server = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
+        server.bind(UnixDomainSocketAddress.of(sock));
+        Files.setPosixFilePermissions(sock, PosixFilePermissions.fromString("rw-------"));
+        byte[] raw = new byte[32];
+        new SecureRandom().nextBytes(raw);
+        return new Mente(sock, server, HexFormat.of().formatHex(raw));
     }
 
     private void launch(Path config, Path log) {
@@ -81,25 +117,66 @@ public class Mente implements AutoCloseable {
                     .redirectErrorStream(true)
                     .redirectOutput(ProcessBuilder.Redirect.to(log.toFile()));
             pb.environment().put("ULTRON_MENTE", socket.toString());
+            pb.environment().put("ULTRON_TOKEN", token); // só no ambiente do filho
             overlay = pb.start();
         } catch (IOException e) {
             System.err.println("[overlay não abriu (qs no PATH?): " + e.getMessage() + "]");
         }
     }
 
+    // ------------------------------------------------------------------ conexões
+
     private void acceptLoop() {
         while (server.isOpen()) {
             try {
                 SocketChannel c = server.accept();
-                clients.add(c);
-                if (last != null) send(c, last);
+                Thread.ofVirtual().name("mente-cliente").start(() -> serve(c));
             } catch (IOException e) {
                 if (!server.isOpen()) return;
             }
         }
     }
 
-    public boolean on() { return server != null; }
+    private void serve(SocketChannel c) {
+        try (c; BufferedReader in = new BufferedReader(new InputStreamReader(Channels.newInputStream(c), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = in.readLine()) != null) {
+                if (line.length() > 4096) break; // ninguém legítimo manda isso
+                JsonNode m;
+                try { m = OpenRouter.JSON.readTree(line); } catch (Exception e) { continue; }
+                String t = m.path("t").asString("");
+                if (t.equals("ola")) {
+                    synchronized (this) {
+                        if (trusted != null || !sameToken(m.path("token").asString(""))) break; // derruba quem errar
+                        trusted = c;
+                    }
+                    if (last != null) send(c, last);
+                } else if (t.equals("resposta") && c == trusted) {
+                    CompletableFuture<Decisao> f = open;
+                    if (f != null && m.path("id").asLong(-2) == openId) {
+                        JsonNode allow = m.path("permitir"); // só o booleano true aprova
+                        f.complete(allow.isBoolean() && allow.booleanValue() ? Decisao.PERMITIDO : Decisao.NEGADO);
+                    }
+                }
+            }
+        } catch (IOException ignored) {
+        } finally {
+            if (trusted == c) {
+                trusted = null;
+                CompletableFuture<Decisao> f = open;
+                if (f != null) f.complete(Decisao.FECHOU);
+            }
+        }
+    }
+
+    private boolean sameToken(String given) {
+        return MessageDigest.isEqual(given.getBytes(StandardCharsets.UTF_8), token.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Há um painel autenticado para decidir. */
+    public boolean ready() { return trusted != null; }
+
+    // ------------------------------------------------------------------ saída
 
     /** Atualiza o que a mente mostra. line pode ser longo: vai só o fim, que é o que está sendo dito agora. */
     public void state(Modo modo, String line, int memories) {
@@ -110,7 +187,40 @@ public class Mente implements AutoCloseable {
                 .put("fala", tail(line == null ? "" : line))
                 .put("memorias", memories);
         last = n.toString();
-        for (SocketChannel c : clients) send(c, last);
+        SocketChannel c = trusted;
+        if (c != null) send(c, last);
+    }
+
+    /**
+     * Mostra o pedido com os botões e espera a decisão. Negado se ninguém responder em timeout, se o
+     * painel fechar ou se não houver painel (quem chama deve conferir ready() e usar o terminal antes).
+     */
+    public Decisao ask(Proposal p, Duration timeout) {
+        SocketChannel c = trusted;
+        if (c == null) return Decisao.FECHOU;
+        long id = ids.incrementAndGet();
+        CompletableFuture<Decisao> f = new CompletableFuture<>();
+        open = f;
+        openId = id;
+        ObjectNode n = OpenRouter.JSON.createObjectNode().put("t", "pedido").put("id", id)
+                .put("ferramenta", p.tool()).put("motivo", p.why());
+        p.exact().forEach(n.putArray("exato")::add);
+        send(c, n.toString());
+        if (trusted != c) f.complete(Decisao.FECHOU); // a escrita falhou
+        Decisao d;
+        try {
+            d = f.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            d = Decisao.TEMPO;
+        } catch (Exception e) {
+            d = Decisao.FECHOU;
+        } finally {
+            openId = -1;
+            open = null;
+        }
+        SocketChannel now = trusted;
+        if (now != null) send(now, OpenRouter.JSON.createObjectNode().put("t", "fim_pedido").put("id", id).toString());
+        return d;
     }
 
     private void send(SocketChannel c, String json) {
@@ -120,8 +230,12 @@ public class Mente implements AutoCloseable {
                 while (buf.hasRemaining()) c.write(buf);
             }
         } catch (IOException e) {
-            clients.remove(c);
             try { c.close(); } catch (IOException ignored) {}
+            if (trusted == c) {
+                trusted = null;
+                CompletableFuture<Decisao> f = open;
+                if (f != null) f.complete(Decisao.FECHOU);
+            }
         }
     }
 
@@ -137,8 +251,11 @@ public class Mente implements AutoCloseable {
     @Override
     public void close() {
         if (server == null) return;
+        CompletableFuture<Decisao> f = open;
+        if (f != null) f.complete(Decisao.FECHOU);
         try { server.close(); } catch (IOException ignored) {}
-        for (SocketChannel c : clients) try { c.close(); } catch (IOException ignored) {}
+        SocketChannel c = trusted;
+        if (c != null) try { c.close(); } catch (IOException ignored) {}
         try { Files.deleteIfExists(socket); } catch (IOException ignored) {}
         if (overlay != null) overlay.destroy();
     }
