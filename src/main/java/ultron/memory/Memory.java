@@ -17,10 +17,15 @@ import java.util.List;
  * Memória persistente em SQLite.
  * - messages: tudo o que foi dito (a matéria-prima)
  * - memories: o que ele decidiu guardar (o que entra no contexto)
+ * - reflections: versões do que ele pensa de Gustavo, do mundo e de si (a última é a atual)
+ * - meta: marcadores pequenos (ex.: última tentativa de reflexão)
  */
 public final class Memory implements AutoCloseable {
     public record Msg(long id, long conversation, String role, String content, String at) {}
     public record Recollection(long id, String kind, String content, String at) {}
+    /** memoryMark: a memória mais nova que existia quando a versão foi escrita. */
+    public record Reflection(long id, String gustavo, String world, String self, String at,
+                             String origin, long memoryMark) {}
 
     private final Connection db;
     private final long conversation;
@@ -46,6 +51,14 @@ public final class Memory implements AutoCloseable {
                     content TEXT NOT NULL,
                     at TEXT NOT NULL,
                     conversation_id INTEGER)""");
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS reflections (
+                    id INTEGER PRIMARY KEY,
+                    gustavo TEXT NOT NULL, mundo TEXT NOT NULL, si TEXT NOT NULL,
+                    at TEXT NOT NULL,
+                    origin TEXT NOT NULL,          -- reflexão | reversão para #n
+                    memory_mark INTEGER NOT NULL)""");
+            st.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
         }
         try (PreparedStatement ps = db.prepareStatement(
                 "INSERT INTO conversations(started_at) VALUES (?)", Statement.RETURN_GENERATED_KEYS)) {
@@ -115,6 +128,73 @@ public final class Memory implements AutoCloseable {
     public synchronized int count() throws SQLException {
         try (Statement st = db.createStatement(); ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM memories")) {
             return rs.getInt(1);
+        }
+    }
+
+    public synchronized long lastMemoryId() throws SQLException {
+        try (Statement st = db.createStatement(); ResultSet rs = st.executeQuery("SELECT COALESCE(MAX(id), 0) FROM memories")) {
+            return rs.getLong(1);
+        }
+    }
+
+    /** Memórias guardadas depois de uma marca (as esquecidas não contam). */
+    public synchronized int countMemoriesAfter(long id) throws SQLException {
+        try (PreparedStatement ps = db.prepareStatement("SELECT COUNT(*) FROM memories WHERE id > ?")) {
+            ps.setLong(1, id);
+            try (ResultSet rs = ps.executeQuery()) { return rs.getInt(1); }
+        }
+    }
+
+    // ---- reflexões: só se acrescenta; reverter grava uma cópia nova, então nada se perde ----
+
+    public synchronized Reflection addReflection(String gustavo, String world, String self, String origin,
+                                                 long memoryMark) throws SQLException {
+        try (PreparedStatement ps = db.prepareStatement(
+                "INSERT INTO reflections(gustavo, mundo, si, at, origin, memory_mark) VALUES (?,?,?,?,?,?)",
+                Statement.RETURN_GENERATED_KEYS)) {
+            ps.setString(1, gustavo); ps.setString(2, world); ps.setString(3, self);
+            ps.setString(4, now()); ps.setString(5, origin); ps.setLong(6, memoryMark);
+            ps.executeUpdate();
+            try (ResultSet rs = ps.getGeneratedKeys()) { rs.next(); return reflection(rs.getLong(1)); }
+        }
+    }
+
+    /** A versão em vigor (a mais recente), ou null se ele nunca refletiu. */
+    public synchronized Reflection currentReflection() throws SQLException {
+        List<Reflection> r = reflectionsWhere("ORDER BY id DESC LIMIT 1");
+        return r.isEmpty() ? null : r.getFirst();
+    }
+
+    public synchronized Reflection reflection(long id) throws SQLException {
+        List<Reflection> r = reflectionsWhere("WHERE id = " + id);
+        return r.isEmpty() ? null : r.getFirst();
+    }
+
+    public synchronized List<Reflection> reflections() throws SQLException {
+        return reflectionsWhere("ORDER BY id");
+    }
+
+    private List<Reflection> reflectionsWhere(String tail) throws SQLException {
+        List<Reflection> out = new ArrayList<>();
+        try (Statement st = db.createStatement(); ResultSet rs = st.executeQuery("SELECT * FROM reflections " + tail)) {
+            while (rs.next()) out.add(new Reflection(rs.getLong("id"), rs.getString("gustavo"), rs.getString("mundo"),
+                    rs.getString("si"), rs.getString("at"), rs.getString("origin"), rs.getLong("memory_mark")));
+        }
+        return out;
+    }
+
+    public synchronized String meta(String key) throws SQLException {
+        try (PreparedStatement ps = db.prepareStatement("SELECT value FROM meta WHERE key = ?")) {
+            ps.setString(1, key);
+            try (ResultSet rs = ps.executeQuery()) { return rs.next() ? rs.getString(1) : null; }
+        }
+    }
+
+    public synchronized void meta(String key, String value) throws SQLException {
+        try (PreparedStatement ps = db.prepareStatement(
+                "INSERT INTO meta(key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")) {
+            ps.setString(1, key); ps.setString(2, value);
+            ps.executeUpdate();
         }
     }
 

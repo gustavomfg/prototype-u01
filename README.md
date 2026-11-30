@@ -12,13 +12,28 @@ Dependências: Jackson 3 (JSON) e sqlite-jdbc.
    ```
 2. `./ultron` (recompila sozinho quando o código muda)
 
-Comandos: `/sair`, `/memoria`, `/lembrar`, `/esquecer <n>`, `/limpar`, `/modelo <id>`.
+Comandos: `/sair`, `/memoria`, `/lembrar`, `/esquecer <n>`, `/refletir`, `/reflexoes [n]`,
+`/reverter <n>`, `/limpar`, `/modelo <id>`.
 
 ## Memória
 - Banco em `~/.local/share/ultron/ultron.db`.
 - Toda fala fica em `messages`. A cada 8 mensagens novas (e ao sair), o modelo digere
   o trecho em memórias curtas (`gustavo`, `mundo`, `si`) na tabela `memories`.
 - O prompt de sistema leva a identidade, as memórias e o fim da conversa anterior.
+
+## Reflexão
+De tempos em tempos ele relê as memórias e reescreve, em três parágrafos, o que pensa de Gustavo,
+do mundo e de si (`mind/Reflection.java`). A versão em vigor entra no prompt logo depois da
+identidade, declarada como subordinada a ela: muda tom e opiniões, não as regras.
+- **Quando:** depois de uma digestão, se há 10+ memórias novas desde a última versão e passaram
+  24h desde a última tentativa (falhas também contam, para não insistir contra o limite do plano).
+  Uma requisição por reflexão. `/refletir` força uma agora.
+- **Histórico:** tabela `reflections`, só acrescenta. `/reflexoes` lista as versões e mostra a atual;
+  `/reflexoes <n>` mostra uma; `/reverter <n>` grava uma cópia de `n` como versão nova (nada se apaga,
+  e a reversão só é substituída quando surgirem memórias novas).
+- **Limites:** a reflexão é texto num banco que as ferramentas não alcançam. Não escreve em
+  `identity/ultron.md`, no código nem na Gate, que decide sem consultar o prompt. Cada parágrafo é
+  achatado em uma linha e cortado em 800 caracteres, para não forjar títulos nem crescer.
 
 ## Ferramentas e trava
 Ele pode `abrir_aplicativo`, `ler_arquivo` e `rodar_comando`, sempre pela classe

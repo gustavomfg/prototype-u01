@@ -17,6 +17,7 @@ import ultron.llm.OpenRouter.ToolCall;
 import ultron.memory.Digest;
 import ultron.memory.Memory;
 import ultron.mind.Context;
+import ultron.mind.Reflection;
 import ultron.tools.Gate;
 import ultron.tools.TerminalApprover;
 
@@ -30,6 +31,8 @@ public final class Main {
 
     private static final int MAX_TURNS = 40;      // mensagens da conversa atual mantidas no contexto
     private static final int MAX_TOOL_ROUNDS = 6; // ações encadeadas por fala de Gustavo
+    private static final String COMMANDS = "/sair /memoria /lembrar /esquecer <n> /refletir /reflexoes [n] "
+            + "/reverter <n> /limpar /modelo <id>";
 
     public static void main(String[] args) throws Exception {
         Config cfg = Config.load();
@@ -56,12 +59,15 @@ public final class Main {
         try (Memory memory = new Memory(dbPath)) {
             Context context = new Context(identity, memory);
             Digest digest = new Digest(memory, llm);
-            digest.maybeInBackground(true, null); // sobras de sessões encerradas à força
+            Reflection reflection = new Reflection(memory, llm::complete, identity);
+            // Sobras de sessões encerradas à força; depois, reflete se estiver na hora.
+            digest.maybeInBackground(true, reflection::maybe);
 
             List<ObjectNode> history = new ArrayList<>();
 
+            Memory.Reflection view = memory.currentReflection();
             System.out.println(DIM + "ultron · " + llm.model() + " · " + memory.count() + " memórias · "
-                    + "/sair /memoria /lembrar /esquecer <n> /limpar /modelo <id>" + RESET);
+                    + (view == null ? "sem reflexão" : "reflexão #" + view.id()) + " · " + COMMANDS + RESET);
             System.out.println();
 
             while (true) {
@@ -73,7 +79,7 @@ public final class Main {
                 if (line.isEmpty()) continue;
 
                 if (line.startsWith("/")) {
-                    command(line, llm, memory, digest, history);
+                    command(line, llm, memory, digest, reflection, history);
                     continue;
                 }
 
@@ -89,7 +95,7 @@ public final class Main {
                 }
                 System.out.println(RESET + "\n");
                 trim(history);
-                digest.maybeInBackground(false, null);
+                digest.maybeInBackground(false, reflection::maybe);
             }
 
             System.out.println(DIM + "guardando o que importa…" + RESET);
@@ -142,8 +148,8 @@ public final class Main {
         }
     }
 
-    private static void command(String line, OpenRouter llm, Memory memory, Digest digest, List<ObjectNode> history)
-            throws Exception {
+    private static void command(String line, OpenRouter llm, Memory memory, Digest digest, Reflection reflection,
+                                List<ObjectNode> history) throws Exception {
         String[] parts = line.split("\\s+", 2);
         String arg = parts.length > 1 ? parts[1].strip() : "";
         switch (parts[0]) {
@@ -166,9 +172,63 @@ public final class Main {
                     say("uso: /esquecer <número>  (veja /memoria)");
                 }
             }
-            default -> say("comandos: /sair /memoria /lembrar /esquecer <n> /limpar /modelo <id>");
+            case "/refletir" -> {
+                say("relendo memórias…");
+                try {
+                    Memory.Reflection r = reflection.run(true);
+                    if (r == null) { // já havia uma em segundo plano: espera por ela em vez de gastar outra requisição
+                        while (reflection.running()) Thread.sleep(200);
+                        r = memory.currentReflection();
+                    }
+                    if (r == null) say("não deu para refletir agora."); else show(r, true);
+                } catch (Exception e) {
+                    System.out.println(AMBER + "[reflexão: " + e.getMessage() + "]" + RESET);
+                }
+            }
+            case "/reflexoes" -> {
+                if (!arg.isEmpty()) {
+                    Long id = number(arg, "uso: /reflexoes [número]");
+                    if (id == null) break;
+                    Memory.Reflection r = memory.reflection(id);
+                    Memory.Reflection cur = memory.currentReflection();
+                    if (r == null) say("não existe."); else show(r, cur != null && cur.id() == r.id());
+                    break;
+                }
+                var all = memory.reflections();
+                if (all.isEmpty()) { say("(nenhuma reflexão ainda; /refletir para a primeira)"); break; }
+                for (var r : all) {
+                    say(String.format("%4d  %s  %s%s", r.id(), r.at().replace('T', ' '), r.origin(),
+                            r.id() == all.getLast().id() ? "  ← atual" : ""));
+                }
+                System.out.println();
+                show(all.getLast(), true);
+            }
+            case "/reverter" -> {
+                Long id = number(arg, "uso: /reverter <número>  (veja /reflexoes)");
+                if (id == null) break;
+                Memory.Reflection r = reflection.revert(id);
+                if (r == null) say("não existe.");
+                else say("de volta ao que pensava em #" + id + " (gravado como #" + r.id() + "; nada foi apagado)");
+            }
+            default -> say("comandos: " + COMMANDS);
         }
         System.out.println();
+    }
+
+    private static void show(Memory.Reflection r, boolean current) {
+        say("#" + r.id() + " · " + r.at().replace('T', ' ') + " · " + r.origin() + (current ? " · em vigor" : ""));
+        say("Gustavo: " + r.gustavo());
+        say("Mundo:   " + r.world());
+        say("Eu:      " + r.self());
+    }
+
+    private static Long number(String arg, String usage) {
+        try {
+            return Long.parseLong(arg.replace("#", ""));
+        } catch (NumberFormatException e) {
+            say(usage);
+            return null;
+        }
     }
 
     /** Digere agora, esperando uma digestão em segundo plano terminar se houver. */

@@ -38,14 +38,15 @@ public final class Digest {
         this.llm = llm;
     }
 
-    /** Dispara em segundo plano se houver material suficiente (ou se force). */
-    public void maybeInBackground(boolean force, Runnable onNew) {
+    /** Dispara em segundo plano se houver material suficiente (ou se force); depois roda then, se houver. */
+    public void maybeInBackground(boolean force, Runnable then) {
         Thread.ofVirtual().start(() -> {
             try {
-                if (run(force) > 0 && onNew != null) onNew.run();
+                run(force);
             } catch (Exception e) {
                 System.err.println("\n[memória: falha ao digerir: " + e.getMessage() + "]");
             }
+            if (then != null) then.run();
         });
     }
 

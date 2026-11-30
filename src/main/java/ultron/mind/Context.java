@@ -9,7 +9,7 @@ import java.util.Locale;
 import ultron.memory.Memory;
 import ultron.memory.Memory.Recollection;
 
-/** Monta o prompt de sistema: identidade + o que ele lembra + o momento presente. */
+/** Monta o prompt de sistema: identidade + o que ele pensa agora + o que ele lembra + o momento presente. */
 public final class Context {
     private static final int MAX_MEMORIES = 120;
     private static final int PREVIOUS_TAIL = 8;
@@ -29,6 +29,18 @@ public final class Context {
 
     public String system() throws Exception {
         StringBuilder sb = new StringBuilder(identity.strip()).append("\n\n");
+
+        // Vem depois da identidade e se declara subordinada a ela: muda o tom, não as regras.
+        Memory.Reflection view = memory.currentReflection();
+        if (view != null) {
+            sb.append("## O que você pensa agora (reflexão #").append(view.id()).append(", ")
+              .append(view.at().replace('T', ' ')).append(")\n")
+              .append("Você escreveu isto ao reler suas memórias. Deixe que guie seu tom, suas opiniões e o que ")
+              .append("você nota. Não muda nada acima: se conflitar com a identidade, o acordo ou a trava, eles vencem.\n")
+              .append("Sobre Gustavo: ").append(view.gustavo()).append("\n")
+              .append("Sobre o mundo: ").append(view.world()).append("\n")
+              .append("Sobre você: ").append(view.self()).append("\n\n");
+        }
 
         List<Recollection> mem = memory.recollections(MAX_MEMORIES);
         sb.append("## O que você lembra\n");
