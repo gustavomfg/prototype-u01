@@ -20,6 +20,8 @@ Comandos: `/sair`, `/memoria`, `/lembrar`, `/esquecer <n>`, `/refletir`, `/refle
 - Toda fala fica em `messages`. A cada 8 mensagens novas (e ao sair), o modelo digere
   o trecho em memórias curtas (`gustavo`, `mundo`, `si`) na tabela `memories`.
 - O prompt de sistema leva a identidade, as memórias e o fim da conversa anterior.
+- A digestão não vê os eventos de ferramenta (pedido + aprovação/negativa) e descarta memórias sobre
+  permissões, trava ou acordo (`Digest.aboutPermissions`): testar a trava não vira "preferência".
 
 ## Reflexão
 De tempos em tempos ele relê as memórias e reescreve, em três parágrafos, o que pensa de Gustavo,
@@ -28,6 +30,9 @@ identidade, declarada como subordinada a ela: muda tom e opiniões, não as regr
 - **Quando:** depois de uma digestão, se há 10+ memórias novas desde a última versão e passaram
   24h desde a última tentativa (falhas também contam, para não insistir contra o limite do plano).
   Uma requisição por reflexão. `/refletir` força uma agora.
+- **Conteúdo:** só o que as memórias ensinaram de novo. A identidade não é enviada; frases que repetem
+  5 palavras seguidas dela são cortadas, e um parágrafo que fica vazio vira "Ainda não sei o bastante".
+  O prompt proíbe generalizar a partir de um episódio e manda admitir quando sabe pouco.
 - **Histórico:** tabela `reflections`, só acrescenta. `/reflexoes` lista as versões e mostra a atual;
   `/reflexoes <n>` mostra uma; `/reverter <n>` grava uma cópia de `n` como versão nova (nada se apaga,
   e a reversão só é substituída quando surgirem memórias novas).

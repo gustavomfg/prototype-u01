@@ -2,6 +2,7 @@ package ultron.memory;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import tools.jackson.databind.JsonNode;
@@ -21,8 +22,17 @@ public final class Digest {
             Extraia do trecho só o que vale guardar por semanas: fatos sobre Gustavo (gostos, projetos,
             rotina, pessoas, opiniões), fatos sobre o mundo que Gustavo contou, e conclusões de Ultron
             sobre si mesmo. Ignore conversa fiada, pedidos pontuais e o que já está lembrado.
-            Cada memória: uma frase curta, autocontida, em português, escrita do ponto de vista de Ultron
-            ("Gustavo trabalha com...", "Eu percebi que...").
+
+            Nunca guarde:
+            - Pedidos de ação, aprovações, negativas ou bloqueios da trava (abrir programas, ler arquivos,
+              rodar comandos). Gustavo testa a trava; aprovar ou negar não revela gosto nem hábito.
+              Errado: "Gustavo sempre recusa o Firefox". Certo: não guardar nada.
+            - O acordo, a trava, as regras e a personalidade de Ultron: isso já está escrito em outro lugar.
+              Para "si", só conclusões novas que surgiram desta conversa.
+            - Generalizações a partir de um episódio ("sempre", "nunca", "costuma") sem que Gustavo diga isso.
+
+            Cada memória: uma frase curta, autocontida, em português do Brasil correto, escrita do ponto
+            de vista de Ultron ("Gustavo trabalha com...", "Eu percebi que...").
 
             Responda APENAS com um array JSON, sem texto em volta, sem markdown:
             [{"tipo": "gustavo" | "mundo" | "si", "texto": "..."}]
@@ -60,13 +70,14 @@ public final class Digest {
             String known = memory.recollections(200).stream()
                     .map(r -> "- [" + r.kind() + "] " + r.content())
                     .collect(Collectors.joining("\n"));
+            // Eventos de ferramenta (pedido + resultado da trava) não entram: só ensinavam
+            // falsas preferências. O que Gustavo pediu já está nas falas dele.
             String transcript = pending.stream()
-                    .map(m -> switch (m.role()) {
-                        case "user" -> "Gustavo: ";
-                        case "event" -> "[ação] ";
-                        default -> "Ultron: ";
-                    } + m.content())
+                    .filter(m -> !m.role().equals("event"))
+                    .map(m -> (m.role().equals("user") ? "Gustavo: " : "Ultron: ") + m.content())
                     .collect(Collectors.joining("\n"));
+
+            if (transcript.isBlank()) { memory.markDigested(pending.getLast().id()); return 0; }
 
             String answer = llm.complete(List.of(
                     OpenRouter.msg("system", PROMPT),
@@ -77,7 +88,7 @@ public final class Digest {
             for (JsonNode item : parseArray(answer)) {
                 String kind = item.path("tipo").asString("gustavo").strip().toLowerCase();
                 String text = item.path("texto").asString("").strip();
-                if (text.isEmpty()) continue;
+                if (text.isEmpty() || aboutPermissions(text)) continue;
                 if (!List.of("gustavo", "mundo", "si").contains(kind)) kind = "gustavo";
                 memory.remember(kind, text);
                 added++;
@@ -87,6 +98,18 @@ public final class Digest {
         } finally {
             running.set(false);
         }
+    }
+
+    private static final Pattern PERMISSIONS = Pattern.compile(
+            "permiss|permit|autoriz|\\btrava\\b|\\bnega(r|ou|tiva|ção)|\\bnegou\\b|recus|bloque|\\bacordo\\b|confirma(ção|r)",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
+    /**
+     * Memória sobre permissões ou sobre o acordo com a trava. Rede de segurança caso o modelo ignore o
+     * prompt; também esconde da reflexão as memórias assim gravadas antes deste filtro.
+     */
+    public static boolean aboutPermissions(String text) {
+        return PERMISSIONS.matcher(text).find();
     }
 
     /** Modelos gratuitos às vezes embrulham o JSON em texto; pega do primeiro '[' ao último ']'. */

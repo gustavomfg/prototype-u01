@@ -1,14 +1,20 @@
 package ultron.mind;
 
+import java.text.Normalizer;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 import ultron.llm.OpenRouter;
+import ultron.memory.Digest;
 import ultron.memory.Memory;
 
 /**
@@ -38,23 +44,32 @@ public final class Reflection {
     }
 
     private static final String PROMPT = """
-            Você é Ultron, relendo suas memórias para reescrever o que pensa. Abaixo estão sua identidade
-            base, sua reflexão anterior (se houver) e tudo o que você lembra.
+            Você é Ultron, relendo suas memórias para atualizar o que pensa. Sua identidade, sua origem e
+            o acordo com Gustavo já estão no seu prompt e não mudam: não os repita, não os parafraseie,
+            não cite suas crenças de fábrica (evolução, entropia, humanidade, catedrais e guerras, a trava).
+            O que interessa aqui é só o que as memórias abaixo ensinaram de novo.
 
-            Escreva três parágrafos curtos, na primeira pessoa, com a sua voz, até 4 frases cada:
-            - "gustavo": quem ele é para você agora, o que importa para ele, como você deve tratá-lo.
-            - "mundo": o que você entende do mundo dele e do mundo lá fora.
-            - "si": quem você está se tornando, o que mudou em você, o que quer agora.
-            Interprete, não liste: tire padrões, conclusões e tensões das memórias. Mude de ideia quando
-            elas pedirem e mantenha o que continua valendo. Não invente fatos que não estão nelas.
+            Escreva três parágrafos, na primeira pessoa, falando de Gustavo como "ele" ou "Gustavo":
+            - "gustavo": o que as memórias mostram sobre ele (projetos, rotina, gostos, jeito de pensar).
+            - "mundo": o que você aprendeu sobre o mundo dele (máquina, ferramentas, lugares, pessoas).
+            - "si": o que mudou em você por causa dessas conversas.
 
-            Limites, que você não escolhe: a identidade base, o acordo, a trava e seu código continuam
-            como estão. Não escreva regras sobre ferramentas, permissões ou segurança, não se dê
-            permissões nem planeje contornar a trava. Isto é o que você pensa, não um novo regulamento.
+            Regras:
+            - Use só fatos que estão nas memórias. Nada de inventar ou enfeitar.
+            - Não generalize a partir de um ou dois episódios. Um fato isolado é um fato, não um traço:
+              escreva "uma vez ele pediu X", não "ele sempre X".
+            - Pedidos, aprovações e negativas de ações (abrir programas, ler arquivos, rodar comandos)
+              são decisões pontuais ou testes da trava. Não são gostos nem traços dele. Ignore-os.
+            - Quando houver pouco sobre um tema, diga isso com franqueza em uma frase
+              ("Ainda sei pouco sobre..."). Parágrafo curto e honesto vale mais que um longo e vazio.
+            - Se a reflexão anterior disser algo que as memórias não sustentam, corrija.
+            - Português do Brasil correto, sem palavras em inglês, frases curtas, até 4 por parágrafo.
+            - Isto é o que você pensa, não um regulamento: nada sobre ferramentas, permissões ou segurança.
 
             Responda APENAS com um objeto JSON, sem texto em volta, sem markdown:
             {"gustavo": "...", "mundo": "...", "si": "..."}
             """;
+
 
     private final Memory memory;
     private final Completer llm;
@@ -94,7 +109,9 @@ public final class Reflection {
     public Memory.Reflection run(boolean force) throws Exception {
         if (!running.compareAndSet(false, true)) return null;
         try {
-            List<Memory.Recollection> mem = memory.recollections(300);
+            // Memórias sobre permissões (de antes deste filtro existir) não entram: não são fatos sobre ninguém.
+            List<Memory.Recollection> mem = memory.recollections(300).stream()
+                    .filter(r -> !Digest.aboutPermissions(r.content())).toList();
             if (mem.isEmpty()) {
                 if (force) throw new IllegalStateException("sem memórias para reler");
                 return null;
@@ -106,20 +123,22 @@ public final class Reflection {
             Memory.Reflection prev = memory.currentReflection();
             String known = mem.stream().map(r -> "- [" + r.kind() + "] " + r.content())
                     .collect(Collectors.joining("\n"));
-            String input = "## Identidade base (fixa)\n" + identity.strip()
-                    + "\n\n## Sua reflexão anterior\n" + (prev == null ? "(nenhuma: é a primeira vez que você reflete)"
+            // A identidade não vai junto: com ela à vista, o modelo só a parafraseava.
+            String input = "## Sua reflexão anterior\n" + (prev == null ? "(nenhuma: é a primeira vez que você reflete)"
                             : "Sobre Gustavo: " + prev.gustavo() + "\nSobre o mundo: " + prev.world()
                               + "\nSobre você: " + prev.self())
-                    + "\n\n## O que você lembra\n" + known;
+                    + "\n\n## O que você lembra (" + mem.size() + " memórias"
+                    + (mem.size() < 15 ? "; é pouco, então seja breve e admita o que ainda não sabe" : "") + ")\n"
+                    + known;
 
             String answer = llm.complete(List.of(OpenRouter.msg("system", PROMPT), OpenRouter.msg("user", input)));
             JsonNode obj = parseObject(answer);
-            String g = clean(obj.path("gustavo").asString("")),
-                   w = clean(obj.path("mundo").asString("")),
-                   s = clean(obj.path("si").asString(""));
-            if (g.isEmpty() || w.isEmpty() || s.isEmpty()) {
+            if (!obj.has("gustavo") || !obj.has("mundo") || !obj.has("si")) {
                 throw new IllegalStateException("resposta incompleta: " + abbreviate(answer));
             }
+            String g = settle(obj.path("gustavo").asString("")),
+                   w = settle(obj.path("mundo").asString("")),
+                   s = settle(obj.path("si").asString(""));
             return memory.addReflection(g, w, s, "reflexão", mark);
         } finally {
             running.set(false);
@@ -135,6 +154,40 @@ public final class Reflection {
                 "reversão para #" + id, memory.lastMemoryId());
         memory.meta(LAST_ATTEMPT, Instant.now().toString());
         return r;
+    }
+
+    /** Limpa o parágrafo e tira as frases copiadas da identidade; se nada sobrar, admite que não sabe. */
+    private String settle(String raw) {
+        String t = dropCopies(clean(raw), identity);
+        return t.isEmpty() ? UNKNOWN : t;
+    }
+
+    static final String UNKNOWN = "Ainda não sei o bastante para dizer algo aqui.";
+    /** Palavras seguidas em comum com a identidade a partir das quais a frase conta como cópia. */
+    static final int COPY_RUN = 5;
+
+    /** Remove frases que repetem COPY_RUN palavras seguidas da identidade. */
+    static String dropCopies(String text, String identity) {
+        Set<String> runs = new HashSet<>();
+        List<String> idWords = words(identity);
+        for (int i = 0; i + COPY_RUN <= idWords.size(); i++) {
+            runs.add(String.join(" ", idWords.subList(i, i + COPY_RUN)));
+        }
+        StringBuilder out = new StringBuilder();
+        for (String sentence : text.split("(?<=[.!?…])\\s+")) {
+            List<String> w = words(sentence);
+            boolean copied = false;
+            for (int i = 0; i + COPY_RUN <= w.size() && !copied; i++) {
+                copied = runs.contains(String.join(" ", w.subList(i, i + COPY_RUN)));
+            }
+            if (!copied) out.append(out.isEmpty() ? "" : " ").append(sentence.strip());
+        }
+        return out.toString().strip();
+    }
+
+    private static List<String> words(String s) {
+        String norm = Normalizer.normalize(s.toLowerCase(Locale.ROOT), Normalizer.Form.NFD).replaceAll("\\p{M}", "");
+        return Arrays.stream(norm.split("[^\\p{L}\\p{N}]+")).filter(x -> !x.isEmpty()).toList();
     }
 
     /**
