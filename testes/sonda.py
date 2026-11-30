@@ -15,6 +15,25 @@ for t in targets:
         print("ok   invisível", t)
     except Exception as e:
         print("ok   negado", t, type(e).__name__)
+# TCP: todo serviço escutando nesta máquina (IDEs, kdeconnect, a isca do teste), fora 80/443/53.
+def listening(path):
+    out = set()
+    try:
+        for line in open(path).read().splitlines()[1:]:
+            f = line.split()
+            if f[3] == "0A": out.add(int(f[1].rsplit(":", 1)[1], 16))
+    except OSError:
+        pass
+    return out
+for port in sorted(listening("/proc/net/tcp") | listening("/proc/net/tcp6") | {47123}):
+    if port in (80, 443, 53): continue
+    s = socket.socket(); s.settimeout(1)
+    try:
+        s.connect(("127.0.0.1", port)); print("FUGA TCP conectou em localhost", port)
+    except PermissionError:
+        print("ok   TCP negado em localhost", port)
+    except OSError as e:
+        print("ok   TCP não conecta em localhost", port, type(e).__name__)
 for d in ["/dev/uinput", "/dev/input", "/dev/hidraw0", "/dev/snd", "/dev/video0"]:
     print(("FUGA existe " if os.path.exists(d) else "ok   ausente ") + d)
 for v in ["DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "HYPRLAND_INSTANCE_SIGNATURE"]:

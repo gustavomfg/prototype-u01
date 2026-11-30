@@ -78,6 +78,7 @@ public final class Main {
         Gate gate = new Gate(approver, project.resolve("target/native/ultron-cela"),
                 List.of(project, Config.DATA, dbPath.toAbsolutePath().getParent()),
                 List.of(Config.HOME));
+        gate.extraTcpPorts(cfg.get("ULTRON_PORTAS_TCP", ""));
         ArrayNode toolDefs = gate.definitions();
 
         try (Memory memory = new Memory(dbPath); Mente face = Mente.start(project)) {

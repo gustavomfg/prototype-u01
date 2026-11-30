@@ -40,7 +40,8 @@ import ultron.llm.OpenRouter;
  *     - XDG_RUNTIME_DIR vazio: sem Hyprland, D-Bus, X11, chaveiro; apps recebem só um socket Wayland
  *       marcado como sandbox (sem teclado/mouse virtuais nem captura) e o áudio;
  *     - Landlock: conexão a sockets Unix só nas pastas liberadas (docker, D-Bus, X11, attach de JVM,
- *       editores: negados), sockets abstratos e sinais só dentro da sandbox, no_new_privs;
+ *       editores: negados), TCP só nas portas 80/443/53 (+ ULTRON_PORTAS_TCP), sockets abstratos e
+ *       sinais só dentro da sandbox, no_new_privs;
  *     - segredos (chaves, chaveiros, navegadores, tokens, a chave do Ultron) aparecem vazios;
  *     - o próprio Ultron, a memória e os arquivos que executam sozinhos ficam só leitura;
  *     - as pastas acima deles são montadas sobre si mesmas, para não poderem ser renomeadas
@@ -75,6 +76,9 @@ public final class Gate {
     private final Set<String> guiApps;   // executáveis com atalho .desktop
     private final Path cela;             // helper nativo: Wayland em sandbox + Landlock
     private final String runtime = System.getenv("XDG_RUNTIME_DIR");
+    /** Portas TCP que a sandbox pode conectar: web e DNS. Localhost em outras portas (IDEs, kdeconnect...) fica de fora. */
+    static final List<Integer> TCP_PORTS = List.of(80, 443, 53);
+    private List<Integer> extraTcpPorts = List.of();
     /** Trechos já entregues nesta resposta, por arquivo; zerado a cada fala de Gustavo (newTurn). */
     private final Map<Path, Seen> seen = new HashMap<>();
 
@@ -123,6 +127,24 @@ public final class Gate {
         return tools;
     }
 
+    /** Portas TCP a mais, de ULTRON_PORTAS_TCP (ex.: "3000 5173" para servidores de desenvolvimento). */
+    public void extraTcpPorts(String spec) {
+        List<Integer> out = new ArrayList<>();
+        if (spec != null) {
+            for (String part : spec.split("[,\\s]+")) {
+                if (part.isBlank()) continue;
+                try {
+                    int p = Integer.parseInt(part.strip());
+                    if (p >= 1 && p <= 65535) out.add(p);
+                    else System.err.println("[ULTRON_PORTAS_TCP: porta fora de 1–65535 ignorada: " + part + "]");
+                } catch (NumberFormatException e) {
+                    System.err.println("[ULTRON_PORTAS_TCP: valor ignorado: " + part + "]");
+                }
+            }
+        }
+        extraTcpPorts = List.copyOf(out);
+    }
+
     // ------------------------------------------------------------------ entrada única
 
     /** Começo de uma nova resposta: releituras voltam a ser permitidas. */
@@ -169,7 +191,7 @@ public final class Gate {
         cmd.addAll(args);
         Proposal p = new Proposal("abrir_aplicativo", a.path("motivo").asString(""), List.of(
                 "$ " + shellQuote(cmd),
-                "sandbox: credenciais ocultas; Ultron e inicialização só leitura; só GPU, áudio e Wayland restrito"));
+                "sandbox: credenciais ocultas; Ultron e inicialização só leitura; só GPU, áudio e Wayland restrito; TCP só " + tcpPorts()));
         if (!approver.approve(p)) return "Gustavo negou.";
 
         List<String> argv = new ArrayList<>(List.of("setsid", "-f"));
@@ -231,6 +253,12 @@ public final class Gate {
                 .ranges().add(new long[] {start, c.last(), c.total()});
         }
         return c.text();
+    }
+
+    private String tcpPorts() {
+        List<Integer> all = new ArrayList<>(TCP_PORTS);
+        all.addAll(extraTcpPorts);
+        return all.stream().map(String::valueOf).collect(Collectors.joining("/"));
     }
 
     private static long[] covering(List<long[]> ranges, long line) {
@@ -319,7 +347,7 @@ public final class Gate {
         Proposal p = new Proposal("rodar_comando", a.path("motivo").asString(""), List.of(
                 "$ " + command,
                 "em: " + cwd,
-                "sandbox: credenciais ocultas; Ultron e inicialização só leitura; sem sessão gráfica; limite " + COMMAND_TIMEOUT_S + "s"));
+                "sandbox: credenciais ocultas; Ultron e inicialização só leitura; sem sessão gráfica; TCP só " + tcpPorts() + "; limite " + COMMAND_TIMEOUT_S + "s"));
         if (!approver.approve(p)) return "Gustavo negou.";
 
         Set<Path> absentBefore = absentProtected();
@@ -409,6 +437,8 @@ public final class Gate {
         // dentro do bwrap (Landlock proíbe mount, então vem depois): só estes sockets por caminho
         b.addAll(List.of("--", cela.toString(), "trancar", "--socket-ok", "/run/systemd/resolve"));
         if (app && hasRuntime) b.addAll(List.of("--socket-ok", runtime));
+        for (int port : TCP_PORTS) b.addAll(List.of("--tcp-ok", String.valueOf(port)));
+        for (int port : extraTcpPorts) b.addAll(List.of("--tcp-ok", String.valueOf(port)));
         b.add("--");
         return b;
     }

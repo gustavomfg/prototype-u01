@@ -9,6 +9,7 @@ Dependências: Jackson 3 (JSON) e sqlite-jdbc.
    OPENROUTER_API_KEY=sk-or-...
    ULTRON_MODEL=openrouter/free      # opcional
    ULTRON_DB=/outro/caminho.db       # opcional
+   ULTRON_PORTAS_TCP=3000 5173       # opcional: portas TCP a mais para a sandbox
    ```
 2. `./ultron` (recompila sozinho quando o código muda)
 
@@ -65,6 +66,10 @@ Camadas:
   - Landlock (dentro do bwrap): conexão a sockets Unix por caminho só no áudio/Wayland e no DNS
     (`/run/systemd/resolve`); `docker.sock`, D-Bus do sistema, X11, attach de JVM (`/tmp/.java_pid*`), editores
     e qualquer socket na home ficam negados. Sockets abstratos e sinais só dentro da sandbox. `no_new_privs`.
+  - TCP só nas portas 80, 443 e 53 (mais `ULTRON_PORTAS_TCP`): serviços em `localhost` (Claude Code, VS Code,
+    kdeconnect, Spotify Connect) ficam fora de alcance. UDP não é afetado (DNS normal e HTTP/3 seguem).
+    Servidores de desenvolvimento locais, git://, e-mail, IRC, portas fora do padrão e proxies locais precisam
+    entrar em `ULTRON_PORTAS_TCP`. Como o filtro é por porta, um serviço local em 80/443 continuaria alcançável.
   - Sem o helper compilado (gcc, wayland-scanner, wayland-protocols; o `./ultron` compila), as ferramentas recusam rodar.
   - Variáveis com chave/token/segredo, o agente SSH e as que apontam para a sessão saem do ambiente.
 - **Teste:** `testes/fugas.sh` tenta escapar das duas jaulas (sockets, dispositivos, sinais, Wayland), alcançar
@@ -76,8 +81,7 @@ Camadas:
 
 Efeitos colaterais esperados: comandos do Ultron não usam `ssh`/`gpg`, `git push` por SSH nem docker;
 apps abertos por ele não usam D-Bus (sem notificações, sem falar com uma instância já aberta do mesmo app),
-não rodam em X11 e apps Flatpak não abrem (o bwrap aninhado é barrado). Serviços TCP em `localhost` continuam
-alcançáveis.
+não rodam em X11 e apps Flatpak não abrem (o bwrap aninhado é barrado).
 
 ## A Mente na tela
 Um painel no canto inferior direito (Quickshell, `overlay/shell.qml`), na direção visual "C · Mente":

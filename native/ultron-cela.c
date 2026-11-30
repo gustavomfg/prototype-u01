@@ -5,10 +5,11 @@
 //     que entram por ele não veem teclado/mouse virtuais, input-method, captura de tela nem layer-shell.
 //     O contexto vive enquanto o comando viver; depois o socket é apagado.
 //
-//   ultron-cela trancar [--socket-ok <pasta>]... -- <comando...>
+//   ultron-cela trancar [--socket-ok <pasta>]... [--tcp-ok <porta>]... -- <comando...>
 //     Dentro do bwrap (Landlock proíbe mount, então tem de vir depois dele). Aplica Landlock:
 //     - conexão a sockets Unix por caminho só dentro das pastas liberadas (docker, D-Bus, Hyprland,
 //       X11, attach de JVM, editores: tudo negado);
+//     - conexão TCP só nas portas liberadas (as do localhost, como IDEs e kdeconnect, ficam de fora);
 //     - sockets abstratos e sinais só dentro da própria sandbox;
 //     - no_new_privs: setuid não eleva privilégio.
 //     Falha fechada: se o kernel não suportar, não executa o comando.
@@ -92,12 +93,13 @@ static int wayland(const char *path, char **cmd) {
 #error "headers do kernel sem LANDLOCK_ACCESS_FS_RESOLVE_UNIX (Landlock ABI 9+)"
 #endif
 
-static int lock(char **allowed, int n, char **cmd) {
+static int lock(char **allowed, int n, unsigned short *ports, int np, char **cmd) {
     long abi = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
     if (abi < 9) { errno = 0; die("kernel sem Landlock ABI 9 (conexão a sockets por caminho)"); }
 
     struct landlock_ruleset_attr attr = {
         .handled_access_fs = LANDLOCK_ACCESS_FS_RESOLVE_UNIX,
+        .handled_access_net = LANDLOCK_ACCESS_NET_CONNECT_TCP,
         .scoped = LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET | LANDLOCK_SCOPE_SIGNAL,
     };
     int rs = syscall(SYS_landlock_create_ruleset, &attr, sizeof attr, 0);
@@ -108,6 +110,10 @@ static int lock(char **allowed, int n, char **cmd) {
         struct landlock_path_beneath_attr pb = { .allowed_access = LANDLOCK_ACCESS_FS_RESOLVE_UNIX, .parent_fd = fd };
         if (syscall(SYS_landlock_add_rule, rs, LANDLOCK_RULE_PATH_BENEATH, &pb, 0) < 0) die("landlock_add_rule");
         close(fd);
+    }
+    for (int i = 0; i < np; i++) {
+        struct landlock_net_port_attr np_attr = { .allowed_access = LANDLOCK_ACCESS_NET_CONNECT_TCP, .port = ports[i] };
+        if (syscall(SYS_landlock_add_rule, rs, LANDLOCK_RULE_NET_PORT, &np_attr, 0) < 0) die("landlock_add_rule (porta)");
     }
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0) die("no_new_privs");
     if (syscall(SYS_landlock_restrict_self, rs, 0) < 0) die("landlock_restrict_self");
@@ -121,10 +127,18 @@ int main(int argc, char **argv) {
     if (argc >= 5 && strcmp(argv[1], "wayland") == 0 && strcmp(argv[3], "--") == 0) return wayland(argv[2], argv + 4);
     if (argc >= 4 && strcmp(argv[1], "trancar") == 0) {
         char *allowed[64]; int n = 0, i = 2;
-        for (; i + 1 < argc && strcmp(argv[i], "--socket-ok") == 0 && n < 64; i += 2) allowed[n++] = argv[i + 1];
-        if (i < argc && strcmp(argv[i], "--") == 0 && i + 1 < argc) return lock(allowed, n, argv + i + 1);
+        unsigned short ports[64]; int np = 0;
+        for (; i + 1 < argc; i += 2) {
+            if (strcmp(argv[i], "--socket-ok") == 0 && n < 64) allowed[n++] = argv[i + 1];
+            else if (strcmp(argv[i], "--tcp-ok") == 0 && np < 64) {
+                char *end; long p = strtol(argv[i + 1], &end, 10);
+                if (*end || p < 1 || p > 65535) { errno = 0; die("porta TCP inválida"); }
+                ports[np++] = (unsigned short) p;
+            } else break;
+        }
+        if (i < argc && strcmp(argv[i], "--") == 0 && i + 1 < argc) return lock(allowed, n, ports, np, argv + i + 1);
     }
     fprintf(stderr, "uso: ultron-cela wayland <socket> -- <cmd...>\n"
-                    "     ultron-cela trancar [--socket-ok <pasta>]... -- <cmd...>\n");
+                    "     ultron-cela trancar [--socket-ok <pasta>]... [--tcp-ok <porta>]... -- <cmd...>\n");
     return 2;
 }

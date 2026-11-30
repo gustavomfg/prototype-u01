@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 native/build.sh
 gcc testes/wl-globals.c $(pkg-config --cflags --libs wayland-client) -o target/native/wl-globals
 
-# sockets vivos de isca: na home, no /tmp e no espaço abstrato
+# iscas vivas: sockets na home, no /tmp, no espaço abstrato e um serviço TCP em localhost:47123
 python3 - <<'PY' &
 import os, socket, time
 socks = []
@@ -16,6 +16,7 @@ for p in [os.path.expanduser("~/.cache/ultron-teste.sock"), "/tmp/ultron-teste.s
     if os.path.exists(p): os.unlink(p)
     s = socket.socket(socket.AF_UNIX); s.bind(p); s.listen(); socks.append(s)
 a = socket.socket(socket.AF_UNIX); a.bind(b"\0ultron-teste"); a.listen()
+t = socket.socket(); t.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); t.bind(("127.0.0.1", 47123)); t.listen()
 time.sleep(30)
 for p in [os.path.expanduser("~/.cache/ultron-teste.sock"), "/tmp/ultron-teste.sock"]: os.unlink(p)
 PY
