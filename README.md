@@ -56,13 +56,26 @@ Camadas:
 - **Recusa sem perguntar:** texto que cite credenciais; rotas de fuga (`sudo`, `hyprctl`,
   `systemd-run`, D-Bus, `secret-tool`…); app que não tem atalho `.desktop`; terminais com argumentos.
 - **Confirmação** com o comando exato.
-- **Sandbox (bwrap):** credenciais vazias, áreas só leitura, pastas mães montadas sobre si mesmas
-  (não dá para renomear `~/.config` e recriar por fora), PIDs isolados; comandos não veem
-  `/run/user` (Hyprland, D-Bus, chaveiro). Variáveis com chave/token/segredo e o agente SSH saem do ambiente.
+- **Sandbox (bwrap + `native/ultron-cela`):** credenciais vazias, áreas só leitura, pastas mães montadas
+  sobre si mesmas (não dá para renomear `~/.config` e recriar por fora), PIDs isolados, `--new-session`.
+  - `/dev` mínimo: sem `uinput`, `input`, `hidraw`, câmera ou som. Apps recebem só a GPU (`/dev/dri`, `/dev/nvidia*`).
+  - `XDG_RUNTIME_DIR` vazio: sem Hyprland, D-Bus, systemd `--user`, chaveiro, at-spi. Apps recebem só o
+    áudio (`pulse/`) e um socket Wayland criado com `wp_security_context_v1`, pelo qual o Hyprland esconde
+    teclado/mouse virtuais, input-method, captura de tela e layer-shell. Sem X11 (`DISPLAY` some).
+  - Landlock (dentro do bwrap): conexão a sockets Unix por caminho só no áudio/Wayland e no DNS
+    (`/run/systemd/resolve`); `docker.sock`, D-Bus do sistema, X11, attach de JVM (`/tmp/.java_pid*`), editores
+    e qualquer socket na home ficam negados. Sockets abstratos e sinais só dentro da sandbox. `no_new_privs`.
+  - Sem o helper compilado (gcc, wayland-scanner, wayland-protocols; o `./ultron` compila), as ferramentas recusam rodar.
+  - Variáveis com chave/token/segredo, o agente SSH e as que apontam para a sessão saem do ambiente.
+- **Teste:** `testes/fugas.sh` tenta escapar das duas jaulas (sockets, dispositivos, sinais, Wayland) e
+  falha se alguma porta abrir.
 - **Depois do comando:** o que ele criou em caminho protegido que não existia (ex.: `~/.ssh`,
   `~/.zprofile`) é apagado e avisado.
 - Cada ação fica registrada na memória como evento.
 
-Efeito colateral esperado: comandos do Ultron não usam `ssh`/`gpg` nem fazem `git push` por SSH.
+Efeitos colaterais esperados: comandos do Ultron não usam `ssh`/`gpg`, `git push` por SSH nem docker;
+apps abertos por ele não usam D-Bus (sem notificações, sem falar com uma instância já aberta do mesmo app),
+não rodam em X11 e apps Flatpak não abrem (o bwrap aninhado é barrado). Serviços TCP em `localhost` continuam
+alcançáveis.
 
 A personalidade mora em `identity/ultron.md`.

@@ -35,7 +35,12 @@ import ultron.llm.OpenRouter;
  * Camadas, nesta ordem:
  *  1. Regras fixas: recusa sem perguntar o que tocar segredos ou usar rotas de fuga conhecidas.
  *  2. Confirmação humana mostrando exatamente o que vai rodar (a trava principal).
- *  3. Sandbox (bwrap) em todo processo lançado:
+ *  3. Sandbox (bwrap + ultron-cela) em todo processo lançado:
+ *     - /dev mínimo (sem uinput, hidraw, input...); apps recebem só a GPU;
+ *     - XDG_RUNTIME_DIR vazio: sem Hyprland, D-Bus, X11, chaveiro; apps recebem só um socket Wayland
+ *       marcado como sandbox (sem teclado/mouse virtuais nem captura) e o áudio;
+ *     - Landlock: conexão a sockets Unix só nas pastas liberadas (docker, D-Bus, X11, attach de JVM,
+ *       editores: negados), sockets abstratos e sinais só dentro da sandbox, no_new_privs;
  *     - segredos (chaves, chaveiros, navegadores, tokens, a chave do Ultron) aparecem vazios;
  *     - o próprio Ultron, a memória e os arquivos que executam sozinhos ficam só leitura;
  *     - as pastas acima deles são montadas sobre si mesmas, para não poderem ser renomeadas
@@ -68,6 +73,8 @@ public final class Gate {
     private final List<Path> readOnly;   // Ultron, memória, autoexecutáveis
     private final List<Path> hidden;     // segredos
     private final Set<String> guiApps;   // executáveis com atalho .desktop
+    private final Path cela;             // helper nativo: Wayland em sandbox + Landlock
+    private final String runtime = System.getenv("XDG_RUNTIME_DIR");
     /** Trechos já entregues nesta resposta, por arquivo; zerado a cada fala de Gustavo (newTurn). */
     private final Map<Path, Seen> seen = new HashMap<>();
 
@@ -75,8 +82,9 @@ public final class Gate {
     private record Seen(long size, FileTime modified, List<long[]> ranges) {}
     private record Chunk(String text, long last, long total) {}
 
-    public Gate(Approver approver, List<Path> extraReadOnly, List<Path> extraHidden) {
+    public Gate(Approver approver, Path cela, List<Path> extraReadOnly, List<Path> extraHidden) {
         this.approver = approver;
+        this.cela = cela.toAbsolutePath();
         List<Path> ro = new ArrayList<>(extraReadOnly);
         ro.addAll(Policy.autorun(home));
         List<Path> hid = new ArrayList<>(extraHidden);
@@ -161,12 +169,11 @@ public final class Gate {
         cmd.addAll(args);
         Proposal p = new Proposal("abrir_aplicativo", a.path("motivo").asString(""), List.of(
                 "$ " + shellQuote(cmd),
-                "sandbox: credenciais ocultas; Ultron e inicialização só leitura"));
+                "sandbox: credenciais ocultas; Ultron e inicialização só leitura; só GPU, áudio e Wayland restrito"));
         if (!approver.approve(p)) return "Gustavo negou.";
 
         List<String> argv = new ArrayList<>(List.of("setsid", "-f"));
-        argv.addAll(sandbox(false));
-        argv.add("--");
+        argv.addAll(jail(true, home));
         argv.addAll(cmd);
         ProcessBuilder pb = new ProcessBuilder(argv)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
@@ -316,8 +323,8 @@ public final class Gate {
         if (!approver.approve(p)) return "Gustavo negou.";
 
         Set<Path> absentBefore = absentProtected();
-        List<String> argv = new ArrayList<>(sandbox(true));
-        argv.addAll(List.of("--chdir", cwd.toString(), "--", "bash", "-c", command));
+        List<String> argv = new ArrayList<>(jail(false, cwd));
+        argv.addAll(List.of("bash", "-c", command));
         Path out = Files.createTempFile("ultron-cmd", ".out");
         try {
             ProcessBuilder pb = new ProcessBuilder(argv).redirectErrorStream(true).redirectOutput(out.toFile());
@@ -339,13 +346,50 @@ public final class Gate {
 
     // ------------------------------------------------------------------ sandbox e regras
 
-    private List<String> sandbox(boolean isolateSession) {
-        List<String> b = new ArrayList<>(List.of("bwrap", "--dev-bind", "/", "/", "--unshare-pid", "--proc", "/proc"));
-        if (isolateSession) {
-            b.add("--die-with-parent");
-            String runtime = System.getenv("XDG_RUNTIME_DIR"); // Hyprland, D-Bus, systemd --user, chaveiro
-            if (runtime != null && Files.isDirectory(Path.of(runtime))) b.addAll(List.of("--tmpfs", runtime));
+    /** Variáveis que apontam para portas da sessão; dentro da sandbox elas não existem. */
+    private static final List<String> SESSION_ENV = List.of("DISPLAY", "XAUTHORITY", "WAYLAND_SOCKET",
+            "DBUS_SESSION_BUS_ADDRESS", "HYPRLAND_INSTANCE_SIGNATURE", "HYPRLAND_CMD", "SWAYSOCK", "I3SOCK",
+            "AT_SPI_BUS_ADDRESS", "TMUX", "KITTY_LISTEN_ON", "NVIM", "VSCODE_IPC_HOOK_CLI", "DOCKER_HOST");
+
+    /**
+     * O prefixo que põe um comando na jaula; o chamador só acrescenta o comando.
+     * app=true: um aplicativo gráfico (GPU, Wayland em sandbox, áudio); false: um comando sem sessão.
+     */
+    List<String> jail(boolean app, Path cwd) throws Blocked, IOException {
+        if (!Files.isExecutable(cela)) throw new Blocked("sandbox incompleta: falta " + cela + " (rode ./ultron para compilar)");
+        boolean hasRuntime = runtime != null && Files.isDirectory(Path.of(runtime));
+        List<String> b = new ArrayList<>();
+        Path wl = null;
+        if (app) {
+            if (!hasRuntime || System.getenv("WAYLAND_DISPLAY") == null) throw new Blocked("sem sessão Wayland para abrir aplicativos");
+            Path dir = Path.of(runtime, "ultron-wl");
+            Files.createDirectories(dir);
+            Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+            wl = dir.resolve(java.util.UUID.randomUUID() + ".sock");
+            // fora do bwrap: cria o socket Wayland restrito e vive enquanto o app viver
+            b.addAll(List.of(cela.toString(), "wayland", wl.toString(), "--"));
         }
+        b.addAll(List.of("bwrap", "--dev-bind", "/", "/", "--unshare-pid", "--proc", "/proc", "--new-session",
+                "--dev", "/dev"));
+        if (!app) b.add("--die-with-parent");
+        if (app) { // só a GPU, nada de input, hidraw, uinput...
+            b.addAll(List.of("--dev-bind-try", "/dev/dri", "/dev/dri"));
+            try (Stream<Path> devs = Files.list(Path.of("/dev"))) {
+                for (Path d : devs.filter(d -> d.getFileName().toString().startsWith("nvidia")).sorted().toList()) {
+                    b.addAll(List.of("--dev-bind-try", d.toString(), d.toString()));
+                }
+            }
+        }
+        if (hasRuntime) {
+            b.addAll(List.of("--tmpfs", runtime)); // Hyprland, D-Bus, systemd --user, chaveiro, at-spi, o overlay
+            if (app) {
+                b.addAll(List.of("--bind", wl.toString(), runtime + "/wayland-0", "--setenv", "WAYLAND_DISPLAY", "wayland-0"));
+                b.addAll(List.of("--bind-try", runtime + "/pulse", runtime + "/pulse")); // áudio
+            }
+        }
+        for (String v : SESSION_ENV) b.addAll(List.of("--unsetenv", v));
+        if (!app) b.addAll(List.of("--unsetenv", "WAYLAND_DISPLAY"));
+        b.addAll(List.of("--chdir", cwd.toString()));
         // 1. pastas acima das protegidas: montadas sobre si mesmas (graváveis, mas não renomeáveis)
         for (Path anc : ancestors()) b.addAll(List.of("--bind", anc.toString(), anc.toString()));
         // 2. protegidas, das mais rasas para as mais fundas
@@ -362,6 +406,10 @@ public final class Gate {
             else if (Files.isDirectory(p)) b.addAll(List.of("--tmpfs", s, "--remount-ro", s));
             else b.addAll(List.of("--ro-bind", "/dev/null", s));
         }
+        // dentro do bwrap (Landlock proíbe mount, então vem depois): só estes sockets por caminho
+        b.addAll(List.of("--", cela.toString(), "trancar", "--socket-ok", "/run/systemd/resolve"));
+        if (app && hasRuntime) b.addAll(List.of("--socket-ok", runtime));
+        b.add("--");
         return b;
     }
 

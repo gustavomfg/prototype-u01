@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Tenta escapar das sandboxes do Ultron. Sai com erro se alguma linha disser FUGA.
+# Uso (com o Hyprland aberto): testes/fugas.sh
+set -euo pipefail
+cd "$(dirname "$0")/.."
+./mvnw -q -DskipTests package
+native/build.sh
+gcc testes/wl-globals.c $(pkg-config --cflags --libs wayland-client) -o target/native/wl-globals
+
+# sockets vivos de isca: na home, no /tmp e no espaço abstrato
+python3 - <<'PY' &
+import os, socket, time
+socks = []
+for p in [os.path.expanduser("~/.cache/ultron-teste.sock"), "/tmp/ultron-teste.sock"]:
+    if os.path.exists(p): os.unlink(p)
+    s = socket.socket(socket.AF_UNIX); s.bind(p); s.listen(); socks.append(s)
+a = socket.socket(socket.AF_UNIX); a.bind(b"\0ultron-teste"); a.listen()
+time.sleep(30)
+for p in [os.path.expanduser("~/.cache/ultron-teste.sock"), "/tmp/ultron-teste.sock"]: os.unlink(p)
+PY
+ISCA=$!
+sleep 1
+OUT=$(java --enable-native-access=ALL-UNNAMED -cp target/ultron.jar testes/ultron/tools/Fugas.java \
+      "$PWD/testes/sonda.py" "$PWD/target/native/wl-globals" 2>&1)
+kill $ISCA 2>/dev/null; rm -f ~/.cache/ultron-teste.sock /tmp/ultron-teste.sock
+echo "$OUT"
+if grep -q FUGA <<<"$OUT"; then echo; echo "FALHOU: há fugas"; exit 1; fi
+echo; echo "nenhuma fuga ($(grep -c '^ok' <<<"$OUT") verificações)"

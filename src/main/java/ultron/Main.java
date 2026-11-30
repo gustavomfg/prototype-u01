@@ -51,7 +51,7 @@ public final class Main {
 
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         // Áreas que nenhuma ferramenta altera: o próprio código (inclui a trava e o script), a memória, a chave.
-        Gate gate = new Gate(new TerminalApprover(in),
+        Gate gate = new Gate(new TerminalApprover(in), project.resolve("target/native/ultron-cela"),
                 List.of(project, Config.DATA, dbPath.toAbsolutePath().getParent()),
                 List.of(Config.HOME));
         ArrayNode toolDefs = gate.definitions();

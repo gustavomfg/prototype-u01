@@ -6,4 +6,8 @@ JAR=target/ultron.jar
 if [[ ! -f $JAR ]] || [[ -n $(find src pom.xml -newer "$JAR" -print -quit) ]]; then
   ./mvnw -q -DskipTests package
 fi
+# helper nativo da sandbox (Wayland restrito + Landlock); sem ele as ferramentas recusam rodar
+if [[ ! -x target/native/ultron-cela ]] || [[ native/ultron-cela.c -nt target/native/ultron-cela ]]; then
+  native/build.sh
+fi
 exec java --enable-native-access=ALL-UNNAMED -jar "$JAR" "$@"
