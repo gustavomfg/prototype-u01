@@ -89,8 +89,11 @@ public final class Gate {
                        "motivo", str("por que você quer fazer isso, em uma frase")),
                 List.of("app", "motivo"));
         tool(tools, "ler_arquivo",
-                "Lê um arquivo de texto. Pede permissão a Gustavo antes. Credenciais são recusadas.",
+                "Lê um arquivo de texto em partes de até " + MAX_OUTPUT + " caracteres, sempre em linhas inteiras. "
+                        + "Se o arquivo continuar, a resposta termina com um AVISO dizendo de qual linha continuar. "
+                        + "Pede permissão a Gustavo antes (a cada parte). Credenciais são recusadas.",
                 Map.of("caminho", str("caminho do arquivo; ~ vale para a home"),
+                       "inicio", num("linha onde começar a ler, a partir de 1; padrão: 1"),
                        "motivo", str("por que você quer ler, em uma frase")),
                 List.of("caminho", "motivo"));
         tool(tools, "rodar_comando",
@@ -173,16 +176,72 @@ public final class Gate {
         }
         if (!Files.isRegularFile(realPath)) return "Não é um arquivo: " + realPath;
 
+        long start = Math.max(1, longArg(a.path("inicio"), 1));
         long size = Files.size(realPath);
         Proposal p = new Proposal("ler_arquivo", a.path("motivo").asString(""), List.of(
-                "ler: " + realPath + "  (" + size + " bytes" + (size > MAX_OUTPUT ? ", só o começo" : "") + ")"));
+                "ler: " + realPath + "  (" + size + " bytes" + (start > 1 ? ", a partir da linha " + start : "") + ")"));
         if (!approver.approve(p)) return "Gustavo negou.";
+        return readLines(realPath, start, MAX_OUTPUT);
+    }
 
-        byte[] bytes;
-        try (var in = Files.newInputStream(realPath)) { bytes = in.readNBytes(MAX_OUTPUT); }
-        String text = new String(bytes, StandardCharsets.UTF_8);
-        if (text.indexOf('\0') >= 0) return "Arquivo binário; não vou despejar isso na conversa.";
-        return size > MAX_OUTPUT ? text + "\n[... cortado em " + MAX_OUTPUT + " de " + size + " bytes]" : text;
+    /**
+     * Lê linhas inteiras a partir de start até caber em max caracteres, contando o total de linhas.
+     * Quando sobra conteúdo, termina com um aviso explícito de onde continuar: sem ele, o modelo
+     * tratava um começo de arquivo como o arquivo inteiro.
+     */
+    static String readLines(Path file, long start, int max) throws IOException {
+        try (var in = Files.newInputStream(file)) {
+            byte[] head = in.readNBytes(8192);
+            for (byte b : head) if (b == 0) return "Arquivo binário; não vou despejar isso na conversa.";
+        }
+        StringBuilder out = new StringBuilder();
+        long total = 0, last = start - 1;
+        boolean full = false, lineCut = false;
+        // InputStreamReader troca bytes inválidos por \uFFFD em vez de falhar no meio do arquivo.
+        try (var r = new java.io.BufferedReader(new java.io.InputStreamReader(Files.newInputStream(file), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                total++;
+                if (total < start || full) continue;
+                if (out.length() + line.length() + 1 > max) {
+                    if (out.isEmpty()) { // uma linha só já não cabe: entrega o começo dela
+                        out.append(line, 0, max).append('\n');
+                        last = total;
+                        lineCut = true;
+                    }
+                    full = true;
+                    continue;
+                }
+                out.append(line).append('\n');
+                last = total;
+            }
+        }
+        if (total == 0) return "[arquivo vazio]";
+        if (start > total) return "[o arquivo tem só " + total + " linhas; nada a partir da linha " + start + "]";
+
+        String range = "[linhas " + start + "–" + last + " de " + total + "]\n";
+        StringBuilder notes = new StringBuilder();
+        if (lineCut) {
+            notes.append("\n[AVISO: a linha ").append(last).append(" é longa demais e foi cortada em ").append(max)
+                 .append(" caracteres; o resto dela não aparece aqui.]");
+        }
+        if (last < total) {
+            notes.append("\n[AVISO: o arquivo continua. Você leu só as linhas ").append(start).append("–").append(last)
+                 .append(" de ").append(total).append(". Para continuar, chame ler_arquivo com inicio=").append(last + 1)
+                 .append(". Antes de ler o resto, não fale como se conhecesse o arquivo inteiro.]");
+        } else if (start > 1 || lineCut) {
+            notes.append("\n[fim do arquivo]");
+        }
+        return range + out + notes;
+    }
+
+    private static long longArg(JsonNode n, long fallback) {
+        if (n.isNumber()) return n.asLong();
+        try {
+            return Long.parseLong(n.asString("").strip());
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 
     private String runCommand(JsonNode a) throws Exception {
@@ -405,6 +464,10 @@ public final class Gate {
 
     private static ObjectNode str(String desc) {
         return OpenRouter.JSON.createObjectNode().put("type", "string").put("description", desc);
+    }
+
+    private static ObjectNode num(String desc) {
+        return OpenRouter.JSON.createObjectNode().put("type", "integer").put("description", desc);
     }
 
     private static ObjectNode arr(String desc) {
