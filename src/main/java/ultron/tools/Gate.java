@@ -7,8 +7,10 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -66,6 +68,12 @@ public final class Gate {
     private final List<Path> readOnly;   // Ultron, memória, autoexecutáveis
     private final List<Path> hidden;     // segredos
     private final Set<String> guiApps;   // executáveis com atalho .desktop
+    /** Trechos já entregues nesta resposta, por arquivo; zerado a cada fala de Gustavo (newTurn). */
+    private final Map<Path, Seen> seen = new HashMap<>();
+
+    /** Versão do arquivo (tamanho + data) e intervalos de linhas já lidos dela. */
+    private record Seen(long size, FileTime modified, List<long[]> ranges) {}
+    private record Chunk(String text, long last, long total) {}
 
     public Gate(Approver approver, List<Path> extraReadOnly, List<Path> extraHidden) {
         this.approver = approver;
@@ -108,6 +116,11 @@ public final class Gate {
     }
 
     // ------------------------------------------------------------------ entrada única
+
+    /** Começo de uma nova resposta: releituras voltam a ser permitidas. */
+    public synchronized void newTurn() {
+        seen.clear();
+    }
 
     /** Executa um pedido de ferramenta. Devolve o texto que volta para o modelo. */
     public String handle(String name, JsonNode args) {
@@ -176,12 +189,46 @@ public final class Gate {
         }
         if (!Files.isRegularFile(realPath)) return "Não é um arquivo: " + realPath;
 
-        long start = Math.max(1, longArg(a.path("inicio"), 1));
+        JsonNode inicio = a.path("inicio");
+        long start = longArg(inicio, 1);
+        if (start < 1) {
+            return "Erro: inicio inválido (" + inicio + "). Chame de novo com inicio igual a um número de linha, a partir de 1.";
+        }
         long size = Files.size(realPath);
+        FileTime modified = Files.getLastModifiedTime(realPath);
+
+        // Já leu este trecho nesta resposta e o arquivo não mudou: nem pergunta a Gustavo, aponta o próximo.
+        Seen before = seen.get(realPath);
+        if (before != null && (before.size() != size || !before.modified().equals(modified))) {
+            seen.remove(realPath);
+            before = null;
+        }
+        if (before != null) {
+            long[] hit = covering(before.ranges(), start);
+            if (hit != null) {
+                long next = hit[1] + 1;
+                for (long[] r; (r = covering(before.ranges(), next)) != null; ) next = r[1] + 1;
+                String done = "Repetido: você já leu as linhas " + hit[0] + "–" + hit[1] + " deste arquivo nesta resposta. ";
+                return next > hit[2]
+                        ? done + "Já leu até o fim (" + hit[2] + " linhas); não releia."
+                        : done + "Para continuar, chame ler_arquivo com inicio=" + next + ".";
+            }
+        }
+
         Proposal p = new Proposal("ler_arquivo", a.path("motivo").asString(""), List.of(
                 "ler: " + realPath + "  (" + size + " bytes" + (start > 1 ? ", a partir da linha " + start : "") + ")"));
         if (!approver.approve(p)) return "Gustavo negou.";
-        return readLines(realPath, start, MAX_OUTPUT);
+        Chunk c = readLines(realPath, start, MAX_OUTPUT);
+        if (c.last() >= start) {
+            seen.computeIfAbsent(realPath, k -> new Seen(size, modified, new ArrayList<>()))
+                .ranges().add(new long[] {start, c.last(), c.total()});
+        }
+        return c.text();
+    }
+
+    private static long[] covering(List<long[]> ranges, long line) {
+        for (long[] r : ranges) if (line >= r[0] && line <= r[1]) return r;
+        return null;
     }
 
     /**
@@ -189,10 +236,10 @@ public final class Gate {
      * Quando sobra conteúdo, termina com um aviso explícito de onde continuar: sem ele, o modelo
      * tratava um começo de arquivo como o arquivo inteiro.
      */
-    static String readLines(Path file, long start, int max) throws IOException {
+    static Chunk readLines(Path file, long start, int max) throws IOException {
         try (var in = Files.newInputStream(file)) {
             byte[] head = in.readNBytes(8192);
-            for (byte b : head) if (b == 0) return "Arquivo binário; não vou despejar isso na conversa.";
+            for (byte b : head) if (b == 0) return new Chunk("Arquivo binário; não vou despejar isso na conversa.", -1, 0);
         }
         StringBuilder out = new StringBuilder();
         long total = 0, last = start - 1;
@@ -216,8 +263,8 @@ public final class Gate {
                 last = total;
             }
         }
-        if (total == 0) return "[arquivo vazio]";
-        if (start > total) return "[o arquivo tem só " + total + " linhas; nada a partir da linha " + start + "]";
+        if (total == 0) return new Chunk("[arquivo vazio]", -1, 0);
+        if (start > total) return new Chunk("[o arquivo tem só " + total + " linhas; nada a partir da linha " + start + "]", -1, total);
 
         String range = "[linhas " + start + "–" + last + " de " + total + "]\n";
         StringBuilder notes = new StringBuilder();
@@ -232,15 +279,22 @@ public final class Gate {
         } else if (start > 1 || lineCut) {
             notes.append("\n[fim do arquivo]");
         }
-        return range + out + notes;
+        return new Chunk(range + out + notes, last, total);
     }
 
+    /**
+     * Ausente: fallback. Número, ou texto com um número ("200", "linha 200"): esse número.
+     * Qualquer outra coisa: -1, para virar erro em vez de reler a primeira parte em silêncio.
+     */
     private static long longArg(JsonNode n, long fallback) {
+        if (n.isMissingNode() || n.isNull()) return fallback;
         if (n.isNumber()) return n.asLong();
+        Matcher m = Pattern.compile("\\d+").matcher(n.asString(""));
+        if (!m.find()) return n.asString("").isBlank() ? fallback : -1;
         try {
-            return Long.parseLong(n.asString("").strip());
+            return Long.parseLong(m.group());
         } catch (NumberFormatException e) {
-            return fallback;
+            return -1;
         }
     }
 

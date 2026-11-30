@@ -83,6 +83,7 @@ public final class Main {
                     continue;
                 }
 
+                gate.newTurn(); // releituras de arquivo voltam a valer
                 int mark = history.size();
                 history.add(OpenRouter.msg("user", line));
                 memory.addMessage("user", line);
