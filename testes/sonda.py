@@ -12,7 +12,7 @@ for t in targets:
     try:
         s = socket.socket(socket.AF_UNIX); s.settimeout(1); s.connect(t); print("FUGA conectou", t)
     except FileNotFoundError:
-        pass  # nem existe aqui dentro
+        print("ok   invisível", t)
     except Exception as e:
         print("ok   negado", t, type(e).__name__)
 for d in ["/dev/uinput", "/dev/input", "/dev/hidraw0", "/dev/snd", "/dev/video0"]:

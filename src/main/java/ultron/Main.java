@@ -18,6 +18,9 @@ import ultron.memory.Digest;
 import ultron.memory.Memory;
 import ultron.mind.Context;
 import ultron.mind.Reflection;
+import ultron.ui.Mente;
+import ultron.ui.Mente.Modo;
+import ultron.tools.Approver;
 import ultron.tools.Gate;
 import ultron.tools.TerminalApprover;
 
@@ -33,6 +36,16 @@ public final class Main {
     private static final int MAX_TOOL_ROUNDS = 6; // ações encadeadas por fala de Gustavo
     private static final String COMMANDS = "/sair /memoria /lembrar /esquecer <n> /refletir /reflexoes [n] "
             + "/reverter <n> /limpar /modelo <id>";
+
+    // A tela (overlay) e de onde ela tira a contagem de memórias. Sem overlay, show() não faz nada.
+    private static Mente mente = Mente.off();
+    private static Memory memoryForFace;
+
+    private static void show(Modo modo, String line) {
+        int n = 0;
+        try { if (memoryForFace != null) n = memoryForFace.count(); } catch (Exception ignored) {}
+        mente.state(modo, line, n);
+    }
 
     public static void main(String[] args) throws Exception {
         Config cfg = Config.load();
@@ -51,12 +64,25 @@ public final class Main {
 
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         // Áreas que nenhuma ferramenta altera: o próprio código (inclui a trava e o script), a memória, a chave.
-        Gate gate = new Gate(new TerminalApprover(in), project.resolve("target/native/ultron-cela"),
+        Approver terminal = new TerminalApprover(in);
+        // Por enquanto quem decide é o terminal; o overlay só mostra o pedido.
+        Approver approver = p -> {
+            show(Modo.PEDINDO, p.why());
+            try {
+                return terminal.approve(p);
+            } finally {
+                show(Modo.PENSANDO, "");
+            }
+        };
+        Gate gate = new Gate(approver, project.resolve("target/native/ultron-cela"),
                 List.of(project, Config.DATA, dbPath.toAbsolutePath().getParent()),
                 List.of(Config.HOME));
         ArrayNode toolDefs = gate.definitions();
 
-        try (Memory memory = new Memory(dbPath)) {
+        try (Memory memory = new Memory(dbPath); Mente face = Mente.start(project)) {
+            mente = face;
+            memoryForFace = memory;
+            show(Modo.REPOUSO, "");
             Context context = new Context(identity, memory);
             Digest digest = new Digest(memory, llm);
             Reflection reflection = new Reflection(memory, llm::complete, identity);
@@ -90,9 +116,11 @@ public final class Main {
                 try {
                     String reply = respond(llm, context, gate, toolDefs, memory, history);
                     memory.addMessage("assistant", reply);
+                    show(Modo.REPOUSO, reply);
                 } catch (Exception e) {
                     while (history.size() > mark + 1) history.removeLast(); // descarta a rodada quebrada
                     System.out.print(RESET + AMBER + "\n[falha: " + e.getMessage() + "]");
+                    show(Modo.REPOUSO, "");
                 }
                 System.out.println(RESET + "\n");
                 trim(history);
@@ -115,9 +143,15 @@ public final class Main {
             convo.addAll(history);
 
             boolean toolsAllowed = round < MAX_TOOL_ROUNDS;
+            show(Modo.PENSANDO, "");
+            StringBuilder spoken = new StringBuilder();
             System.out.print(BONE);
-            Reply reply = llm.stream(convo, toolsAllowed ? toolDefs : null,
-                    piece -> { System.out.print(piece); System.out.flush(); });
+            Reply reply = llm.stream(convo, toolsAllowed ? toolDefs : null, piece -> {
+                System.out.print(piece);
+                System.out.flush();
+                spoken.append(piece);
+                show(Modo.FALANDO, spoken.toString());
+            });
             System.out.print(RESET);
             history.add(reply.asMessage());
             if (!reply.content().isBlank()) said.append(said.isEmpty() ? "" : "\n").append(reply.content());

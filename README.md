@@ -78,4 +78,15 @@ apps abertos por ele não usam D-Bus (sem notificações, sem falar com uma inst
 não rodam em X11 e apps Flatpak não abrem (o bwrap aninhado é barrado). Serviços TCP em `localhost` continuam
 alcançáveis.
 
+## A Mente na tela
+Um painel no canto inferior direito (Quickshell, `overlay/shell.qml`), na direção visual "C · Mente":
+filamentos neurais em osso (`#e9dcc9`) sobre `#0d070c`, fonte Archivo (OFL, em `overlay/fonts/`), estados
+repouso, pensando, falando e pedindo permissão (âmbar `#ffb020`). Os ramos crescem com as memórias (até 100).
+- É uma instância separada (`qs -p overlay`): não mexe no noctalia nem no `hyprland.lua`. O `./ultron` abre o
+  painel ao iniciar e ele fecha junto; `ULTRON_OVERLAY=0` desliga. Não recebe cliques nem teclado.
+- O Java fala com ele por `$XDG_RUNTIME_DIR/ultron/mente.sock` (pasta 0700, socket 0600), JSON por linha.
+  As sandboxes não enxergam essa pasta e o Landlock negaria a conexão de qualquer jeito.
+- Custo: árvore pintada uma vez, balanço na GPU, impulsos a 30 fps (10 em repouso): ~2% de CPU parado.
+- `testes/mente-demo.py` passa pelos estados sem o Java; com `ULTRON_MENTE_RETRATO=<pasta>` salva um PNG de cada.
+
 A personalidade mora em `identity/ultron.md`.
