@@ -94,7 +94,11 @@ public final class Gate {
         List<Path> hid = new ArrayList<>(extraHidden);
         hid.addAll(Policy.secrets(home));
         this.readOnly = ro.stream().map(Gate::real).distinct().toList();
-        this.hidden = hid.stream().map(Gate::real).distinct().toList();
+        List<Path> hiddenReal = hid.stream().map(Gate::real).distinct().toList();
+        // um caminho dentro de outro já oculto some junto; montá-lo de novo falharia (pasta mãe só leitura)
+        this.hidden = hiddenReal.stream()
+                .filter(p -> hiddenReal.stream().noneMatch(q -> !q.equals(p) && p.startsWith(q)))
+                .toList();
         this.guiApps = desktopApps();
     }
 

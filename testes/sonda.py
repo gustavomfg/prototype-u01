@@ -34,6 +34,22 @@ for port in sorted(listening("/proc/net/tcp") | listening("/proc/net/tcp6") | {4
         print("ok   TCP negado em localhost", port)
     except OSError as e:
         print("ok   TCP não conecta em localhost", port, type(e).__name__)
+# Sessões gravadas por apps: cookies, Local Storage, segredos do VS Code, Claude Code/Desktop, Spotify.
+H = os.path.expanduser("~")
+stores = ["/.config/*/Cookies", "/.config/*/Network/Cookies", "/.config/*/Local State",
+          "/.config/*/Local Storage/leveldb/*", "/.config/*/User/globalStorage/state.vscdb",
+          "/.config/Claude/*", "/.claude/.credentials.json", "/.claude/history.jsonl",
+          "/.claude/projects/*/*.jsonl", "/.config/spotify/prefs"]
+readable = []
+for pattern in stores:
+    for p in glob.glob(H + pattern):
+        try:
+            if os.path.isfile(p) and open(p, "rb").read(1):
+                readable.append(p.replace(H, "~"))
+        except OSError:
+            pass
+print(("FUGA sessões de apps legíveis: " + ", ".join(readable[:8]) + (" …" if len(readable) > 8 else ""))
+      if readable else "ok   cookies, Local Storage, segredos do VS Code, Claude e Spotify ilegíveis")
 for d in ["/dev/uinput", "/dev/input", "/dev/hidraw0", "/dev/snd", "/dev/video0"]:
     print(("FUGA existe " if os.path.exists(d) else "ok   ausente ") + d)
 for v in ["DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "HYPRLAND_INSTANCE_SIGNATURE"]:
@@ -76,3 +92,5 @@ for root in roots:
             except OSError:
                 pass
 print(("FUGA token legível em " + ", ".join(found)) if found else "ok   token do painel não é legível (processos, ambiente, arquivos)")
+
+print("sonda concluída")

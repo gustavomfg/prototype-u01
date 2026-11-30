@@ -48,7 +48,12 @@ Ele pode `abrir_aplicativo`, `ler_arquivo` e `rodar_comando`, sempre pela classe
 As listas ficam em `tools/Policy.java`:
 - **Credenciais (ocultas e recusadas no `ler_arquivo`):** `~/.ssh`, `~/.gnupg`, chaveiros
   (keyrings, kwallet), perfis de navegadores (inclusive Flatpak), tokens (`gh`, git, aws, npm,
-  docker, claude…), históricos de shell e `~/.config/ultron`. O `ler_arquivo` também recusa nomes
+  docker…), históricos de shell e `~/.config/ultron`. Também `~/.claude` (credenciais e conversas do
+  Claude Code), `~/.config/Claude` (Claude Desktop: cookies e MCP com chaves), `~/.config/spotify`
+  (autologin) e, em qualquer pasta de `~/.config` com cara de perfil Chromium/Electron (VS Code, Obsidian,
+  Discord…), os cookies, Local Storage, IndexedDB, `Local State` e o `User/globalStorage` do VS Code, onde
+  os segredos ficam cifrados com a chave fixa `v10` quando não há chaveiro. Apps Electron abertos pelo
+  Ultron, por isso, abrem sem sessão. O `ler_arquivo` também recusa nomes
   com cara de segredo (`.env`, `*.pem`, `*.key`, `id_*`, `*token*`…).
 - **Só leitura:** o projeto, a memória e o que executa sozinho (rc de shells, `~/.config/hypr`,
   autostart, systemd do usuário, `~/.local/bin`, `.desktop`, D-Bus services, gitconfig, noctalia).
