@@ -108,4 +108,16 @@ repouso, pensando, falando e pedindo permissão (âmbar `#ffb020`). Os ramos cre
 - Custo: árvore pintada uma vez, balanço na GPU, impulsos a 30 fps (10 em repouso): ~2% de CPU parado.
 - `testes/mente-demo.py` passa pelos estados sem o Java; com `ULTRON_MENTE_RETRATO=<pasta>` salva um PNG de cada.
 
+## A Contenção (protótipo da nova interface)
+`interface/` substitui o painel acima quando for ligada ao Java; por enquanto roda só em demonstração.
+Um campo de feixes neurais (shader em `interface/shaders/campo.frag`) preso num lacre: em repouso, fluxo
+lento; pensando, sinais rápidos, nós de decisão acesos e a parede tremendo; falando, ondas do centro; no
+pedido, o fluxo vira funil para um ponto da parede, que abre em âmbar; ao permitir, um feixe atravessa.
+- Ícone de 96×96 no canto (só ele recebe cliques; balão curto com o fim da fala) e janela normal ao clicar.
+- O cartão do pedido mantém as regras do painel; a janela nunca tem botões.
+- O registro da janela mostra só dados reais (modelo, memórias, reflexão, falas e pedidos do dia, últimas ações).
+- CPU medida: ~1,8% em repouso só com o ícone, ~2% com a janela, ~4% pensando com a janela.
+- `testes/interface-demo.py [--janela] [--retratos <pasta>]`: passa pelos estados sem o Java e sem o
+  modelo, com dados lidos do banco real só para leitura. `interface/shaders/build.sh` recompila o shader.
+
 A personalidade mora em `identity/ultron.md`.

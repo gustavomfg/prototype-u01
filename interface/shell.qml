@@ -1,0 +1,500 @@
+// Ultron · A Contenção
+//
+// Um campo denso de fibras neurais em relevo, com sinais correndo e nós de decisão, preso dentro de
+// um lacre. O fluxo pressiona a parede; pensando, a pressão e o tremor sobem. Ao pedir permissão,
+// tudo converge para um ponto da parede, que abre em âmbar; só no "Permitir" um feixe atravessa.
+//
+// Dois modos: o ícone (96×96, num canto, com balão curto) e a janela normal, que abre ao clicar nele.
+// O campo é um shader (shaders/campo.frag): a CPU só avança o relógio, 20 vezes por segundo em repouso.
+//
+// Segurança (igual ao painel anterior): token só pelo ambiente; só o mouse decide; botões armam depois
+// de 0,8 s; o cartão fica numa camada acima de tela cheia e só ele e o ícone recebem cliques; fechar ou
+// não responder conta como negado do lado do Java. A janela normal nunca tem os botões.
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import Quickshell.Wayland
+
+ShellRoot {
+    id: root
+
+    // ---------------------------------------------------------------- estado vindo do Java
+    property string mode: "repouso"      // repouso | pensando | falando | pedindo
+    property string line: ""
+    property int memories: 0
+    property var data: ({})              // dados reais: modelo, memórias, ações do dia, últimas ações
+    property bool linked: false
+    property var request: null           // pedido aberto: { id, ferramenta, motivo, exato[] }
+    property bool armed: false
+    readonly property bool asking: request !== null
+    property bool windowOpen: Quickshell.env("ULTRON_MENTE_JANELA") === "1"
+
+    // ---------------------------------------------------------------- o que o shader recebe
+    property real clock: 0
+    property real real: 0
+    property real energy: 0.05
+    property real speech: 0
+    property real ask: 0
+    property real pass: 0
+    readonly property real density: Math.min(1, memories / 120)
+
+    readonly property color ink: "#06070a"
+    readonly property color bone: "#c7ccc2"
+    readonly property color dim: "#7d837c"
+    readonly property color amber: "#ffb020"
+
+    FontLoader { id: archivo; source: Qt.resolvedUrl("fonts/Archivo.ttf") }
+    readonly property string mono: "JetBrains Mono"
+
+    // ---------------------------------------------------------------- ligação com o Java
+    Socket {
+        id: link
+        path: Quickshell.env("ULTRON_MENTE") ?? ""
+        connected: path !== ""
+        parser: SplitParser { onRead: data => root.receive(data) }
+        onConnectionStateChanged: {
+            if (connected) {
+                root.linked = true;
+                // o token chega só pelo ambiente deste processo; sem ele, o Java ignora tudo
+                link.write(JSON.stringify({ t: "ola", token: Quickshell.env("ULTRON_TOKEN") ?? "" }) + "\n");
+                link.flush();
+            } else if (root.linked) Qt.quit(); // o Ultron saiu: a mente apaga junto
+        }
+    }
+
+    // Nunca conectou (lançado à mão, Java fechado): não fica nada órfão na tela.
+    Timer { interval: 5000; running: true; onTriggered: if (!root.linked) Qt.quit() }
+
+    Timer { id: arm; interval: 800; onTriggered: root.armed = true }
+
+    function answer(allow) {
+        if (!root.asking || !root.armed) return;
+        link.write(JSON.stringify({ t: "resposta", id: root.request.id, permitir: allow }) + "\n");
+        link.flush();
+        if (allow) root.pass = 1; // o único momento em que ele atravessa
+        root.request = null;
+        root.armed = false;
+    }
+
+    function receive(raw) {
+        let m;
+        try { m = JSON.parse(raw); } catch (e) { return; }
+        if (m.t === "pedido") {
+            root.armed = false;
+            root.request = { id: m.id, ferramenta: m.ferramenta, motivo: m.motivo, exato: m.exato ?? [] };
+            arm.restart();
+            snap.restart();
+        } else if (m.t === "fim_pedido") {
+            if (root.request && root.request.id === m.id) { root.request = null; root.armed = false; }
+        } else if (m.t === "passagem") {
+            root.pass = 1; // o Java confirma que um pedido foi permitido (pelo cartão ou pelo terminal)
+        } else if (m.t === "dados") {
+            root.data = m;
+        } else if (m.t === "estado") {
+            if (m.modo === "falando" || (m.modo === "repouso" && m.fala !== "")) balloonHide.restart();
+            root.mode = m.modo;
+            root.line = m.fala;
+            root.memories = m.memorias;
+            if (!snap.running) snap.start();
+        }
+    }
+
+    // ---------------------------------------------------------------- o relógio
+    // Uma única batida move tudo: 20 Hz em repouso, 40 Hz no resto. Os valores do shader se
+    // aproximam dos alvos aqui, sem animações separadas.
+    Timer {
+        id: beat
+        readonly property bool calm: root.mode === "repouso" && root.ask < 0.01 && root.pass < 0.01
+                                     && root.energy < 0.08
+        interval: calm ? 50 : 25
+        repeat: true
+        running: true
+        property real last: Date.now()
+        onTriggered: {
+            const now = Date.now();
+            const dt = Math.min(0.1, (now - last) / 1000);
+            last = now;
+            const k = 1 - Math.exp(-dt * 3.5);
+            const e = ({ repouso: 0.05, pensando: 1.0, falando: 0.45, pedindo: 0.3 })[root.mode] ?? 0.05;
+            root.energy += (e - root.energy) * k;
+            // fala: envelope com cadência irregular, como sílabas
+            const s = root.mode === "falando"
+                ? 0.45 + 0.55 * Math.abs(Math.sin(root.real * 7.3) * Math.sin(root.real * 2.9 + 1.1)) : 0;
+            root.speech += (s - root.speech) * (1 - Math.exp(-dt * 9));
+            root.ask += ((root.asking ? 1 : 0) - root.ask) * k;
+            root.pass = Math.max(0, root.pass - dt * 0.7);
+            root.real += dt;
+            root.clock += dt * (0.18 + root.energy * 1.4 + root.speech * 0.4);
+        }
+    }
+
+    // ---------------------------------------------------------------- o campo
+    component Campo: ShaderEffect {
+        property real compact: 0
+        property real gateX: 0.7
+        property real gateY: -0.7
+        readonly property real aspect: width / Math.max(1, height)
+        readonly property real pixels: height
+        readonly property real clock: root.clock
+        readonly property real real: root.real
+        readonly property real energy: root.energy
+        readonly property real speech: root.speech
+        readonly property real ask: root.ask
+        readonly property real pass: root.pass
+        readonly property real density: root.density
+        fragmentShader: Qt.resolvedUrl("shaders/campo.frag.qsb")
+    }
+
+    // ================================================================= modo ícone
+    PanelWindow {
+        id: corner
+        anchors { right: true; bottom: true }
+        margins { right: 20; bottom: 20 }
+        implicitWidth: 460
+        implicitHeight: 460
+        color: "transparent"
+        exclusionMode: ExclusionMode.Ignore
+        // com um pedido aberto, acima até de tela cheia; apps da sandbox nem têm layer-shell
+        WlrLayershell.layer: root.asking ? WlrLayer.Overlay : WlrLayer.Top
+        WlrLayershell.namespace: "ultron-mente"
+        WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+        // só o ícone (e, no pedido, o cartão) recebe cliques; o resto é transparente ao mouse
+        mask: root.asking ? askMask : (icon.visible ? iconMask : noMask)
+        Region { id: noMask }
+        Region { id: iconMask; item: icon }
+        Region { id: askMask; item: card; Region { item: icon } }
+
+        Item {
+            id: cornerFace
+            anchors.fill: parent
+
+            // o balão: curto, some sozinho
+            Timer { id: balloonHide; interval: 7000 }
+            Rectangle {
+                id: balloon
+                readonly property string text: {
+                    const t = root.line.replace(/\s+/g, " ").trim();
+                    return t.length > 110 ? "…" + t.slice(t.length - 108).replace(/^\S*\s/, "") : t;
+                }
+                visible: !root.asking && icon.visible && text !== ""
+                         && (root.mode === "falando" || balloonHide.running)
+                anchors { right: icon.left; bottom: icon.bottom; rightMargin: 10 }
+                width: Math.min(300, balloonText.implicitWidth + 28)
+                height: balloonText.implicitHeight + 20
+                radius: 10
+                color: "#0c0e12"
+                border.width: 1
+                border.color: "#2a2f2b"
+                Text {
+                    id: balloonText
+                    anchors.centerIn: parent
+                    width: Math.min(272, implicitWidth)
+                    text: balloon.text
+                    color: root.bone
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 3
+                    font.family: archivo.name
+                    font.pixelSize: 13
+                    lineHeight: 1.2
+                }
+            }
+
+            // o pedido: motivo, o comando ou caminho completo, Permitir e Negar
+            Rectangle {
+                id: card
+                visible: root.asking
+                anchors { right: parent.right; bottom: icon.top; bottomMargin: 10 }
+                width: 440
+                height: askColumn.implicitHeight + 32
+                radius: 12
+                color: "#0b0c10"
+                border.width: 1
+                border.color: Qt.rgba(1, 0.69, 0.13, 0.55)
+
+                Column {
+                    id: askColumn
+                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 16 }
+                    spacing: 12
+
+                    Text {
+                        text: "PEDIDO DE PERMISSÃO · " + (root.request?.ferramenta ?? "")
+                        color: root.amber
+                        font.family: archivo.name
+                        font.pixelSize: 11
+                        font.weight: Font.Bold
+                        font.letterSpacing: 2
+                        font.variableAxes: { "wdth": 112 }
+                    }
+                    Text {
+                        width: parent.width
+                        text: root.asking && root.request.motivo !== "" ? root.request.motivo
+                              : "Quero usar " + (root.request?.ferramenta ?? "") + "."
+                        color: "#e6e8e1"
+                        wrapMode: Text.WordWrap
+                        font.family: archivo.name
+                        font.pixelSize: 15
+                        lineHeight: 1.2
+                    }
+                    // tudo o que vai ser feito, sem cortar: rola se for longo
+                    Rectangle {
+                        width: parent.width
+                        height: Math.min(exact.implicitHeight + 20, 180)
+                        radius: 6
+                        color: "#121419"
+                        Flickable {
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            contentHeight: exact.implicitHeight
+                            clip: true
+                            interactive: contentHeight > height
+                            Text {
+                                id: exact
+                                width: parent.width
+                                text: root.asking ? root.request.exato.join("\n") : ""
+                                color: "#e6e8e1"
+                                wrapMode: Text.WrapAnywhere
+                                textFormat: Text.PlainText
+                                font.family: root.mono
+                                font.pixelSize: 12
+                            }
+                        }
+                    }
+                    Row {
+                        spacing: 10
+                        opacity: root.armed ? 1 : 0.35
+
+                        component Choice: Rectangle {
+                            id: choice
+                            property string label
+                            property bool primary
+                            signal chosen()
+                            width: 150; height: 44; radius: 8
+                            color: primary ? (hover.containsMouse ? "#ffc04d" : root.amber) : (hover.containsMouse ? "#1a1d22" : "#0b0c10")
+                            border.width: primary ? 0 : 1
+                            border.color: "#4a4f49"
+                            Text {
+                                anchors.centerIn: parent
+                                text: choice.label
+                                color: choice.primary ? root.ink : "#e6e8e1"
+                                font.family: archivo.name
+                                font.pixelSize: 15
+                                font.weight: choice.primary ? Font.ExtraBold : Font.Normal
+                            }
+                            MouseArea {
+                                id: hover
+                                anchors.fill: parent
+                                acceptedButtons: Qt.LeftButton
+                                enabled: root.armed
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: choice.chosen()
+                            }
+                        }
+                        Choice { label: "Permitir"; primary: true; onChosen: root.answer(true) }
+                        Choice { label: "Negar"; primary: false; onChosen: root.answer(false) }
+                    }
+                }
+            }
+
+            // o ícone: o campo em miniatura, num lacre quadrado
+            Item {
+                id: icon
+                visible: !root.windowOpen || root.asking
+                width: 96; height: 96
+                anchors { right: parent.right; bottom: parent.bottom }
+                Rectangle { anchors.fill: parent; radius: 24; color: root.ink; opacity: 0.92 }
+                Campo { anchors.fill: parent; compact: 1; gateX: -0.45; gateY: 0.89 }
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.windowOpen = true
+                }
+            }
+        }
+    }
+
+    // ================================================================= modo janela
+    FloatingWindow {
+        id: big
+        visible: root.windowOpen
+        title: "Ultron"
+        color: root.ink
+        implicitWidth: 1120
+        implicitHeight: 720
+        minimumSize: Qt.size(720, 460)
+        onVisibleChanged: if (!visible) root.windowOpen = false // fechar a janela volta ao ícone
+
+        Item {
+            id: bigFace
+            anchors.fill: parent
+
+            // o campo ocupa tudo à esquerda do registro
+            Campo {
+                id: field
+                anchors { left: parent.left; top: parent.top; bottom: parent.bottom; right: ledger.left }
+                gateX: 0.75; gateY: -0.66
+            }
+
+            // topo: nome e estado
+            Row {
+                anchors { left: parent.left; top: parent.top; margins: 22 }
+                spacing: 14
+                Text {
+                    text: "ULTRON"
+                    color: "#e6e8e1"
+                    font.family: archivo.name
+                    font.pixelSize: 13
+                    font.weight: Font.Black
+                    font.letterSpacing: 6
+                    font.variableAxes: { "wdth": 125 }
+                }
+                Text {
+                    text: ({ repouso: "em repouso", pensando: "pensando", falando: "falando",
+                             pedindo: "contido · aguardando você" })[root.mode] ?? root.mode
+                    color: root.mode === "pedindo" ? root.amber : root.dim
+                    font.family: root.mono
+                    font.pixelSize: 12
+                }
+            }
+
+            // a fala, grande, sobre o campo, com um fundo para ler por cima das fibras
+            Rectangle {
+                visible: speechText.text !== ""
+                anchors { fill: speechText; margins: -12 }
+                radius: 8
+                color: root.ink
+                opacity: 0.82
+            }
+            Text {
+                id: speechText
+                anchors { left: parent.left; right: ledger.left; bottom: parent.bottom; margins: 30 }
+                text: root.asking ? "A decisão está no canto da tela: Permitir ou Negar."
+                                  : (root.line !== "" ? root.line : (root.mode === "pensando" ? "…" : ""))
+                color: root.asking ? root.amber : "#e6e8e1"
+                opacity: root.mode === "repouso" && !root.asking ? 0.5 : 1
+                wrapMode: Text.WordWrap
+                maximumLineCount: 3
+                elide: Text.ElideLeft
+                font.family: archivo.name
+                font.pixelSize: 22
+                font.weight: Font.Light
+                lineHeight: 1.25
+            }
+
+            // o registro: só dados reais do programa
+            Rectangle {
+                id: ledger
+                anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                width: Math.min(320, parent.width * 0.34)
+                color: "#090a0e"
+                Rectangle { width: 1; anchors { left: parent.left; top: parent.top; bottom: parent.bottom } color: "#1d2023" }
+
+                Column {
+                    anchors { fill: parent; margins: 22 }
+                    spacing: 18
+
+                    component Label: Text {
+                        color: root.dim
+                        font.family: archivo.name
+                        font.pixelSize: 10
+                        font.weight: Font.Bold
+                        font.letterSpacing: 2
+                        font.variableAxes: { "wdth": 112 }
+                    }
+                    component Value: Text {
+                        color: "#e6e8e1"
+                        font.family: root.mono
+                        font.pixelSize: 13
+                        elide: Text.ElideRight
+                        width: parent.width
+                    }
+
+                    Text {
+                        visible: root.data.demo === true
+                        text: "DEMONSTRAÇÃO · sem modelo · dados lidos do banco real"
+                        color: root.amber
+                        font.family: root.mono
+                        font.pixelSize: 10
+                        wrapMode: Text.WordWrap
+                        width: parent.width
+                    }
+
+                    Column {
+                        spacing: 4; width: parent.width
+                        Label { text: "MODELO" }
+                        Value { text: root.data.modelo ?? "—" }
+                    }
+                    Column {
+                        spacing: 4; width: parent.width
+                        Label { text: "MEMÓRIAS" }
+                        Value {
+                            text: root.data.memorias === undefined ? "—"
+                                  : root.data.memorias.total + "   gustavo " + root.data.memorias.gustavo
+                                    + " · mundo " + root.data.memorias.mundo + " · si " + root.data.memorias.si
+                        }
+                    }
+                    Column {
+                        spacing: 4; width: parent.width
+                        Label { text: "REFLEXÃO" }
+                        Value { text: root.data.reflexao ?? "nenhuma ainda" }
+                    }
+                    Column {
+                        spacing: 6; width: parent.width
+                        Label { text: "HOJE" }
+                        Grid {
+                            columns: 2; columnSpacing: 16; rowSpacing: 4
+                            component Num: Text { color: "#e6e8e1"; font.family: root.mono; font.pixelSize: 20 }
+                            component Cap: Text { color: root.dim; font.family: root.mono; font.pixelSize: 11 }
+                            Num { text: root.data.hoje?.falas ?? "—" }
+                            Num { text: root.data.hoje?.pedidos ?? "—" }
+                            Cap { text: "falas suas" }
+                            Cap { text: "pedidos" }
+                            Num { text: root.data.hoje?.permitidos ?? "—"; color: root.amber }
+                            Num { text: root.data.hoje?.negados ?? "—" }
+                            Cap { text: "permitidos" }
+                            Cap { text: "negados ou barrados" }
+                        }
+                    }
+                    Column {
+                        spacing: 6; width: parent.width
+                        Label { text: "ÚLTIMAS AÇÕES" }
+                        Repeater {
+                            model: root.data.acoes ?? []
+                            delegate: Text {
+                                required property var modelData
+                                width: parent.width
+                                text: modelData.hora + "  " + (modelData.ok ? "▲ " : "▽ ") + modelData.texto
+                                color: modelData.ok ? "#e6e8e1" : root.dim
+                                elide: Text.ElideRight
+                                font.family: root.mono
+                                font.pixelSize: 11
+                            }
+                        }
+                        Text {
+                            visible: (root.data.acoes ?? []).length === 0
+                            text: "nenhuma"
+                            color: root.dim
+                            font.family: root.mono
+                            font.pixelSize: 11
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- só para testes
+    // testes/interface-demo.py: com ULTRON_MENTE_RETRATO=<pasta>, salva o ícone e a janela a cada estado.
+    readonly property string portraits: Quickshell.env("ULTRON_MENTE_RETRATO") ?? ""
+    Timer {
+        id: snap
+        interval: 1400
+        onTriggered: {
+            if (root.portraits === "") return;
+            const name = root.asking ? "pedindo" : root.mode;
+            cornerFace.grabToImage(r => r.saveToFile(root.portraits + "/icone-" + name + ".png"));
+            if (big.visible) bigFace.grabToImage(r => r.saveToFile(root.portraits + "/janela-" + name + ".png"));
+        }
+    }
+}
