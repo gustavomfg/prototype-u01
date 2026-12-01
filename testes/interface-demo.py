@@ -6,7 +6,8 @@ Fala o mesmo protocolo do Java (ui/Mente): ola com token, estado, dados, pedido,
 Os dados do registro vêm do banco real, aberto só para leitura. O pedido de permissão é de mentira:
 clicar em Permitir ou Negar só imprime a resposta aqui.
 
-Uso: testes/interface-demo.py [--janela] [--retratos <pasta>]   (PASSO=segundos por estado)
+Uso: testes/interface-demo.py [--janela] [--retratos <pasta>] [--filme <pasta>]   (PASSO=segundos por estado)
+Com --filme, a interface salva quadros a cada 100 ms e no fim sai um GIF por estado na mesma pasta.
 """
 import json, os, secrets, socket, sqlite3, subprocess, sys, tempfile, time
 from datetime import date
@@ -15,6 +16,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 args = sys.argv[1:]
 window = "--janela" in args
 shots = args[args.index("--retratos") + 1] if "--retratos" in args else ""
+movie = args[args.index("--filme") + 1] if "--filme" in args else ""
 step = float(os.environ.get("PASSO", "4"))
 db = os.environ.get("ULTRON_DB", os.path.expanduser("~/.local/share/ultron/ultron.db"))
 
@@ -73,6 +75,7 @@ srv = socket.socket(socket.AF_UNIX); srv.bind(path); os.chmod(path, 0o600); srv.
 env = {**os.environ, "ULTRON_MENTE": path, "ULTRON_TOKEN": token}
 if window: env["ULTRON_MENTE_JANELA"] = "1"
 if shots: os.makedirs(shots, exist_ok=True); env["ULTRON_MENTE_RETRATO"] = os.path.abspath(shots)
+if movie: os.makedirs(os.path.join(movie, "quadros"), exist_ok=True); env["ULTRON_MENTE_FILME"] = os.path.abspath(os.path.join(movie, "quadros"))
 qs = subprocess.Popen(["qs", "-p", os.path.join(here, "..", "interface")], env=env)
 c, _ = srv.accept()
 reader = c.makefile("r")
@@ -114,3 +117,20 @@ try:
     state("repouso"); time.sleep(step)
 finally:
     reader.close(); c.close(); qs.wait(timeout=10); os.unlink(path); os.rmdir(tmp)
+
+if movie:
+    # um GIF por estado, com os quadros na ordem em que foram salvos (100 ms cada)
+    from PIL import Image
+    frames = sorted(os.listdir(os.path.join(movie, "quadros")))
+    for name in ["repouso", "pensando", "falando", "pedindo"]:
+        mine = [f for f in frames if f.endswith("-" + name + ".png")]
+        if not mine:
+            continue
+        imgs = []
+        for f in mine:
+            im = Image.open(os.path.join(movie, "quadros", f)).convert("RGBA")
+            bg = Image.new("RGBA", im.size, (6, 7, 10, 255)); bg.alpha_composite(im)
+            imgs.append(bg.convert("RGB").convert("P", palette=Image.ADAPTIVE, colors=128))
+        out = os.path.join(movie, name + ".gif")
+        imgs[0].save(out, save_all=True, append_images=imgs[1:], duration=100, loop=0, optimize=True)
+        print("gif:", out, len(imgs), "quadros", flush=True)

@@ -1,4 +1,6 @@
 #version 440
+// Movimento calmo: nada aqui acelera sozinho; os três relógios vêm prontos do QML, e o que muda entre
+// estados é sobretudo intensidade, densidade e brilho. Nada treme; a parede só respira.
 // O campo: feixes de fibras finas com sinais correndo, nós de decisão, tudo preso num lacre.
 // Perto da parede as fibras se deitam ao longo dela e se comprimem (a pressão).
 // Na permissão, o fluxo converge para um ponto da parede (o portão), que abre em âmbar.
@@ -9,10 +11,14 @@ layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {
     mat4 qt_Matrix;
     float qt_Opacity;
-    float clock;     // relógio da mente (acelera pensando)
-    float real;      // tempo de parede, para a cadência da fala
-    float energy;    // 0 repouso .. 1 pensando
-    float speech;    // 0..1 enquanto fala
+    float flowT;     // relógio do fluxo das fibras (avança na velocidade do estado; ver visual.json)
+    float sigT;      // relógio dos sinais
+    float waveT;     // relógio das ondas da fala
+    float energy;    // intensidade: pressão, nós e parede (já inclui o pico dos eventos)
+    float busy;      // densidade de sinais 0..1
+    float bright;    // brilho geral das fibras
+    float breath;    // respiração da parede, -1..1, lenta
+    float speech;    // 0..1 amplitude das ondas da fala
     float ask;       // 0..1 pedindo permissão
     float pass;      // 0..1 o instante em que ele passa (permitido)
     float density;   // 0..1 memórias
@@ -60,7 +66,7 @@ void main() {
     vec2 p = (uv * 2.0 - 1.0) * vec2(aspect, 1.0);
     p.y = -p.y;
     bool icon = compact > 0.5;
-    float t = clock;
+    float t = flowT;
     float unit = pixels * 0.5;                 // pixels por unidade de p
 
     // o lacre
@@ -68,11 +74,8 @@ void main() {
     float corner = icon ? 0.30 : 0.10;
     float ang = atan(p.y, p.x);
     float d = sdRoundBox(p, box, corner);
-    // tremor da parede: no máximo ~1 px, só no traço do lacre
-    float tremor = sin(ang * 52.0 + t * 30.0) * (energy * 1.1 + speech * 0.6) * (icon ? 0.0 : 1.0) / unit;
-    // atividade: 0 em repouso; comanda o brilho geral e a força da parede (contraste entre estados)
+    // atividade: 0 em repouso; comanda a força da parede (contraste entre estados)
     float level = clamp(max(max(energy, speech * 0.8), ask), 0.0, 1.0);
-    float rest = 1.0 - smoothstep(0.05, 0.35, level);  // 1 só em repouso
 
     vec2 gate = normalize(vec2(gateX, gateY) + 1e-5);
     // o ponto da parede na direção do portão: busca binária sobre a distância ao lacre
@@ -86,13 +89,13 @@ void main() {
 
     // fluxo: um campo de direções suave; as fibras são as curvas de nível de uma função "corrente"
     vec2 w = p * (icon ? 1.3 : 1.15);
-    vec2 warp = vec2(fbm(w + vec2(0.0, t * 0.06)), fbm(w + vec2(4.1, -t * 0.05))) - 0.5;
+    vec2 warp = vec2(fbm(w + vec2(0.0, t)), fbm(w + vec2(4.1, -t * 0.8))) - 0.5;
     vec2 q = w + (icon ? 0.55 : 1.1) * warp;            // no ícone, fibras mais paralelas
     // pedido: as fibras dobram e correm para o portão
     q = mix(q, q + (gp - p) * 0.8, ask * nearGate * 1.5);
     // fala: ondas saindo do centro
-    float wave = sin(length(p) * (icon ? 9.0 : 9.0) - real * 6.0);
-    q += normalize(p + 1e-5) * wave * speech * 0.07;
+    float wave = sin(length(p) * 7.0 - waveT * 6.2832);
+    q += normalize(p + 1e-5) * wave * speech * 0.05;
     float crest = smoothstep(0.55, 1.0, wave) * speech;   // anéis claros que saem do centro
 
     float wall = smoothstep(icon ? -0.08 : -0.13, -0.01, d); // 0 no meio, 1 colado na parede
@@ -110,7 +113,7 @@ void main() {
     float strandWide = lines(across, icon ? 4.5 : 2.2);    // os sinais são mais largos que as fibras
 
     // feixes: as fibras só aparecem forte onde o fluxo se adensa
-    float bundle = smoothstep(0.36, 0.56, fbm(q * vec2(0.6, 2.2) + vec2(t * 0.03, 0.0)));
+    float bundle = smoothstep(0.36, 0.56, fbm(q * vec2(0.6, 2.2) + vec2(t * 0.5, 0.0)));
     bundle = max(bundle, wall * 0.8);                  // contra a parede, tudo se acumula
     bundle = max(bundle, funnel);
     float strength = mix(icon ? 0.45 : 0.06, 1.0, bundle);
@@ -121,22 +124,22 @@ void main() {
     float across2 = (q2.y + 0.4 * fbm(q2 * 1.5)) * unit / (spacing * 1.25);
     float strand2 = icon ? 0.0 : lines(across2, 0.8) * (1.0 - wall);
     float strand2Wide = icon ? 0.0 : lines(across2, 2.0) * (1.0 - wall);
-    float bundle2 = smoothstep(0.50, 0.66, fbm(q2 * vec2(0.5, 1.8) + vec2(-t * 0.025, 3.0)));
+    float bundle2 = smoothstep(0.50, 0.66, fbm(q2 * vec2(0.5, 1.8) + vec2(-t * 0.4, 3.0)));
     float strength2 = bundle2 * (0.20 + energy * 0.7);
 
     // sinais: traços com rastro correndo pelas fibras; mais e mais rápidos pensando
     float lane = floor(across);
-    float speed = 0.06 + energy * 1.7 + speech * 0.3;
+    float st = sigT;                                     // os sinais andam no relógio deles, sem acelerar
     float along = (q.x + 0.3 * q.y) * (icon ? 1.4 : 1.0);
     along = mix(along, -distG * 2.0, funnel);          // no funil, os sinais correm para a fenda
-    float ph = fract(along * 0.45 - t * speed + hash(vec2(lane, 7.0)));
-    float lit = step(hash(vec2(lane, 3.0)), 0.04 + energy * 0.70 + speech * 0.12) * strength;
+    float ph = fract(along * 0.45 - st + hash(vec2(lane, 7.0)));
+    float lit = step(hash(vec2(lane, 3.0)), 0.03 + busy * 0.75) * strength;
     float head = smoothstep(icon ? 0.93 : 0.975, 1.0, ph);
     float tail = smoothstep(icon ? 0.6 : 0.70, 1.0, ph) * 0.5;
     float signal = (head * 1.4 * strandWide + tail * strand) * lit;
     float lane2 = floor(across2);
-    float ph2 = fract(q2.x * 0.5 + t * speed * 0.8 + hash(vec2(lane2, 9.0)));
-    float lit2 = step(hash(vec2(lane2, 5.0)), 0.02 + energy * 0.6) * strength2;
+    float ph2 = fract(q2.x * 0.5 + st * 0.8 + hash(vec2(lane2, 9.0)));
+    float lit2 = step(hash(vec2(lane2, 5.0)), 0.01 + busy * 0.65) * strength2;
     signal += (smoothstep(0.975, 1.0, ph2) * 1.3 * strand2Wide + smoothstep(0.75, 1.0, ph2) * 0.4 * strand2) * lit2;
 
     // nós de decisão: onde o fluxo escolhe; acendem pensando
@@ -146,7 +149,8 @@ void main() {
         if (i >= count) break;
         vec2 n = (hash2(float(i) * 3.1 + 1.0) * 2.0 - 1.0) * box * 0.62;
         float r = length(p - n) * unit;                 // em pixels
-        float on = step(0.9 - energy * 0.85, fract(t * 0.8 + float(i) * 0.37));
+        // acendem e apagam devagar, sem piscar
+        float on = energy * (0.55 + 0.45 * sin(t * 9.0 + float(i) * 1.7));
         // um losango vazado com um ponto: decisão, não alvo
         vec2 dd = abs(p - n) * unit;
         float dia = dd.x + dd.y;
@@ -158,7 +162,7 @@ void main() {
     // dentro
     float inside = 1.0 - smoothstep(-1.0, 0.0, d * unit);
     float pressure = wall * level * (0.3 + energy * 0.7);
-    float glow = mix(1.0, icon ? 0.6 : 0.38, rest);     // repouso: bem apagado (o ícone continua legível)
+    float glow = icon ? max(bright, 0.6) : bright;       // repouso apagado; o ícone continua legível
     vec3 col = vec3(0.0);
     col += BONE * strand * strength * (0.30 + pressure + density * 0.15 + crest * 1.2) * glow;
     col += BONE * strand2 * strength2 * 0.35 * glow;
@@ -172,9 +176,9 @@ void main() {
     col *= inside;
 
     // o lacre: parede dura, uma linha interna e marcações de instrumento
-    float edgePx = abs(d + tremor) * unit;
+    float edgePx = abs(d) * unit;
     // em repouso, um fio fino e apagado; sob pressão, a parede engrossa e acende
-    float thick = mix(0.2, icon ? 1.4 : 1.2, level);
+    float thick = mix(0.2, icon ? 1.4 : 1.2, level) * (1.0 + 0.5 * breath * level);
     float edge = 1.0 - smoothstep(thick, thick + 1.0, edgePx);
     float inner = icon ? 0.0 : (1.0 - smoothstep(0.4, 1.2, abs(d * unit + 6.0)))
                   * step(0.55, fract(ang * 48.0 / 6.2832)) * level;
@@ -183,7 +187,7 @@ void main() {
     float tick = icon ? 0.0 : step(2.0, d * unit) * step(d * unit, 7.0) * (1.0 - smoothstep(0.3, 1.0, tickPos))
                  * (0.25 + 0.75 * level);
     float gap = (1.0 - smoothstep(icon ? 5.0 : 10.0, icon ? 8.0 : 16.0, length(p - gp) * unit)) * ask; // a fenda
-    float seal = (edge * mix(0.28, 1.0, level) + inner * 0.35 + tick * 0.5) * (1.0 - gap);
+    float seal = (edge * mix(0.28, 1.0, level) * (1.0 + 0.25 * breath) + inner * 0.35 + tick * 0.5) * (1.0 - gap);
     col += mix(BONE, AMBER, ask * (0.4 + 0.6 * nearGate)) * seal;
     col += AMBER * gap * (1.0 - smoothstep(0.0, 2.5, edgePx)) * 0.9;
 
@@ -191,7 +195,7 @@ void main() {
     vec2 rel = p - gp;
     float along2 = dot(rel, gate);
     float side = abs(dot(rel, vec2(-gate.y, gate.x))) * unit;
-    float reach = mix(0.05 + 0.03 * sin(real * 5.0), 3.0, pass);
+    float reach = mix(0.05 + 0.03 * breath, 3.0, pass);
     float beam = (1.0 - smoothstep(1.0 + pass * 3.0, 2.5 + pass * 6.0, side))
                  * step(0.0, along2) * (1.0 - smoothstep(0.0, reach, along2));
     col += mix(AMBER, SIGNAL, pass) * beam * (ask * 0.7 + pass * 1.5);

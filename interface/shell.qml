@@ -1,11 +1,12 @@
 // Ultron · A Contenção
 //
 // Um campo denso de fibras neurais em relevo, com sinais correndo e nós de decisão, preso dentro de
-// um lacre. O fluxo pressiona a parede; pensando, a pressão e o tremor sobem. Ao pedir permissão,
+// um lacre. O fluxo pressiona a parede; pensando, a pressão e o brilho sobem. Ao pedir permissão,
 // tudo converge para um ponto da parede, que abre em âmbar; só no "Permitir" um feixe atravessa.
 //
 // Dois modos: o ícone (96×96, num canto, com balão curto) e a janela normal, que abre ao clicar nele.
-// O campo é um shader (shaders/campo.frag): a CPU só avança o relógio, 20 vezes por segundo em repouso.
+// O campo é um shader (shaders/campo.frag): a CPU só avança os relógios, 10 vezes por segundo em repouso.
+// O ritmo (velocidades por estado, transições, picos, respiração da parede) mora em visual.json.
 //
 // Segurança (igual ao painel anterior): token só pelo ambiente; só o mouse decide; botões armam depois
 // de 0,8 s; o cartão fica numa camada acima de tela cheia e só ele e o ícone recebem cliques; fechar ou
@@ -30,12 +31,21 @@ ShellRoot {
     property bool windowOpen: Quickshell.env("ULTRON_MENTE_JANELA") === "1"
 
     // ---------------------------------------------------------------- o que o shader recebe
-    property real clock: 0
-    property real real: 0
-    property real energy: 0.05
+    property real flowT: 0               // relógios: avançam na velocidade do estado, nunca saltam
+    property real sigT: 0
+    property real waveT: 0
+    property real real: 0                // tempo de parede (respiração)
+    property real energy: 0              // intensidade final (estado + pico), o que o shader vê
+    property real busy: 0
+    property real bright: 0.38
+    property real breath: 0
     property real speech: 0
     property real ask: 0
     property real pass: 0
+    property real peak: 0                // pico de energia de um evento: sobe e desce devagar
+    property bool peakRising: false
+    // valores atuais (suavizados) de cada parâmetro do estado
+    property var cur: ({ fluxo: 0.012, sinais: 0.025, ondas: 0, energia: 0, densidade: 0.03, brilho: 0.38 })
     readonly property real density: Math.min(1, memories / 120)
 
     readonly property color ink: "#06070a"
@@ -44,6 +54,46 @@ ShellRoot {
     readonly property color amber: "#ffb020"
 
     FontLoader { id: archivo; source: Qt.resolvedUrl("fonts/Archivo.ttf") }
+
+    // ---------------------------------------------------------------- visual.json (recarrega ao salvar)
+    readonly property var defaults: ({
+        transicao_s: 0.8,
+        estados: {
+            repouso:  { fluxo: 0.012, sinais: 0.025, ondas: 0.00, energia: 0.00, densidade: 0.03, brilho: 0.38 },
+            pensando: { fluxo: 0.030, sinais: 0.150, ondas: 0.00, energia: 1.00, densidade: 0.80, brilho: 1.00 },
+            falando:  { fluxo: 0.025, sinais: 0.100, ondas: 0.18, energia: 0.45, densidade: 0.30, brilho: 0.85 },
+            pedindo:  { fluxo: 0.015, sinais: 0.070, ondas: 0.00, energia: 0.35, densidade: 0.25, brilho: 0.80 }
+        },
+        pico: { subida_s: 0.7, descida_s: 3.5, intensidade: 0.45 },
+        parede: { respiracao_s: 8.0, amplitude: 0.30 }
+    })
+    property var visual: defaults
+    FileView {
+        id: visualFile
+        path: Quickshell.shellPath("visual.json")
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                const v = JSON.parse(text());
+                // o que faltar ou vier errado fica no padrão
+                const est = {};
+                for (const k in root.defaults.estados) est[k] = Object.assign({}, root.defaults.estados[k], v.estados?.[k] ?? {});
+                root.visual = {
+                    transicao_s: Math.max(0.1, Number(v.transicao_s ?? root.defaults.transicao_s)),
+                    estados: est,
+                    pico: Object.assign({}, root.defaults.pico, v.pico ?? {}),
+                    parede: Object.assign({}, root.defaults.parede, v.parede ?? {})
+                };
+            } catch (e) {
+                console.warn("visual.json inválido, usando o padrão:", e);
+                root.visual = root.defaults;
+            }
+        }
+    }
+
+    // um evento (pensar, falar, pedir) dispara um pico de energia lento
+    function surge() { root.peakRising = true; }
     readonly property string mono: "JetBrains Mono"
 
     // ---------------------------------------------------------------- ligação com o Java
@@ -80,6 +130,7 @@ ShellRoot {
         let m;
         try { m = JSON.parse(raw); } catch (e) { return; }
         if (m.t === "pedido") {
+            root.surge();
             root.armed = false;
             root.request = { id: m.id, ferramenta: m.ferramenta, motivo: m.motivo, exato: m.exato ?? [] };
             arm.restart();
@@ -92,6 +143,7 @@ ShellRoot {
             root.data = m;
         } else if (m.t === "estado") {
             if (m.modo === "falando" || (m.modo === "repouso" && m.fala !== "")) balloonHide.restart();
+            if (m.modo !== root.mode && (m.modo === "pensando" || m.modo === "falando")) root.surge();
             root.mode = m.modo;
             root.line = m.fala;
             root.memories = m.memorias;
@@ -100,13 +152,13 @@ ShellRoot {
     }
 
     // ---------------------------------------------------------------- o relógio
-    // Uma única batida move tudo: 20 Hz em repouso, 40 Hz no resto. Os valores do shader se
-    // aproximam dos alvos aqui, sem animações separadas.
+    // Uma única batida move tudo: 10 Hz em repouso, 20 Hz no resto. Cada parâmetro se aproxima do alvo
+    // do estado com a mesma constante (transicao_s), inclusive as velocidades, então não há saltos.
     Timer {
         id: beat
         readonly property bool calm: root.mode === "repouso" && root.ask < 0.01 && root.pass < 0.01
-                                     && root.energy < 0.08
-        interval: calm ? 50 : 25
+                                     && root.peak < 0.01 && root.energy < 0.03
+        interval: calm ? 100 : 50   // o movimento é lento: 10 Hz em repouso e 20 Hz no resto bastam
         repeat: true
         running: true
         property real last: Date.now()
@@ -114,17 +166,35 @@ ShellRoot {
             const now = Date.now();
             const dt = Math.min(0.1, (now - last) / 1000);
             last = now;
-            const k = 1 - Math.exp(-dt * 3.5);
-            const e = ({ repouso: 0.05, pensando: 1.0, falando: 0.45, pedindo: 0.3 })[root.mode] ?? 0.05;
-            root.energy += (e - root.energy) * k;
-            // fala: envelope com cadência irregular, como sílabas
-            const s = root.mode === "falando"
-                ? 0.45 + 0.55 * Math.abs(Math.sin(root.real * 7.3) * Math.sin(root.real * 2.9 + 1.1)) : 0;
-            root.speech += (s - root.speech) * (1 - Math.exp(-dt * 9));
+            const v = root.visual;
+            // ~95% do caminho em transicao_s
+            const k = 1 - Math.exp(-dt * 3 / v.transicao_s);
+            const target = v.estados[root.mode] ?? v.estados.repouso;
+            const c = Object.assign({}, root.cur);
+            for (const key in target) c[key] += (Number(target[key]) - c[key]) * k;
+            root.cur = c;
+
+            // pico: sobe em subida_s, desce em descida_s
+            if (root.peakRising) {
+                root.peak += (1 - root.peak) * (1 - Math.exp(-dt * 3 / Math.max(0.1, v.pico.subida_s)));
+                if (root.peak > 0.95) root.peakRising = false;
+            } else {
+                root.peak *= Math.exp(-dt * 3 / Math.max(0.1, v.pico.descida_s));
+            }
+
+            const boost = root.peak * v.pico.intensidade;
+            root.energy = Math.min(1, c.energia + boost);
+            root.busy = Math.min(1, c.densidade + boost * 0.4);
+            root.bright = Math.min(1, c.brilho + boost * 0.3);
+            root.speech += ((root.mode === "falando" ? 1 : 0) - root.speech) * k;
             root.ask += ((root.asking ? 1 : 0) - root.ask) * k;
-            root.pass = Math.max(0, root.pass - dt * 0.7);
+            root.pass = Math.max(0, root.pass - dt / 1.6);
+
+            root.flowT += dt * c.fluxo;
+            root.sigT += dt * c.sinais;
+            root.waveT += dt * c.ondas;
             root.real += dt;
-            root.clock += dt * (0.18 + root.energy * 1.4 + root.speech * 0.4);
+            root.breath = Math.sin(root.real * 6.2832 / Math.max(1, v.parede.respiracao_s)) * v.parede.amplitude;
         }
     }
 
@@ -135,9 +205,13 @@ ShellRoot {
         property real gateY: -0.7
         readonly property real aspect: width / Math.max(1, height)
         readonly property real pixels: height
-        readonly property real clock: root.clock
-        readonly property real real: root.real
+        readonly property real flowT: root.flowT
+        readonly property real sigT: root.sigT
+        readonly property real waveT: root.waveT
         readonly property real energy: root.energy
+        readonly property real busy: root.busy
+        readonly property real bright: root.bright
+        readonly property real breath: root.breath
         readonly property real speech: root.speech
         readonly property real ask: root.ask
         readonly property real pass: root.pass
@@ -539,6 +613,23 @@ ShellRoot {
     }
 
     // ---------------------------------------------------------------- só para testes
+    // Com ULTRON_MENTE_FILME=<pasta>, salva um quadro reduzido a cada 100 ms (janela, ou o canto do ícone),
+    // marcado com o estado, para montar GIFs do ritmo (testes/interface-demo.py --filme).
+    readonly property string film: Quickshell.env("ULTRON_MENTE_FILME") ?? ""
+    property int frame: 0
+    Timer {
+        interval: 100
+        repeat: true
+        running: root.film !== ""
+        onTriggered: {
+            const n = String(root.frame++).padStart(5, "0");
+            const name = root.asking ? "pedindo" : root.mode;
+            const file = root.film + "/" + n + "-" + name + ".png";
+            if (big.visible) bigFace.grabToImage(r => r.saveToFile(file), Qt.size(720, Math.round(720 * bigFace.height / Math.max(1, bigFace.width))));
+            else icon.grabToImage(r => r.saveToFile(file), Qt.size(192, 192));
+        }
+    }
+
     // testes/interface-demo.py: com ULTRON_MENTE_RETRATO=<pasta>, salva o ícone e a janela a cada estado.
     readonly property string portraits: Quickshell.env("ULTRON_MENTE_RETRATO") ?? ""
     Timer {

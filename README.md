@@ -91,11 +91,17 @@ não rodam em X11 e apps Flatpak não abrem (o bwrap aninhado é barrado).
 ## A Mente na tela: A Contenção
 `interface/shell.qml` (Quickshell) com o campo em `interface/shaders/campo.frag`: feixes neurais com sinais
 e nós de decisão presos num lacre. O fluxo pressiona a parede; a permissão é o único momento em que algo passa.
-- **Estados pelo movimento:** repouso apagado e quase parado, com a parede em fio fino; pensando com sinais
-  densos e rápidos, nós acesos e a parede acesa e tremendo; falando com anéis claros saindo do centro; no
-  pedido, o fluxo vira funil para um ponto da parede, que abre em âmbar; ao permitir, um feixe atravessa.
+- **Estados, com movimento calmo e pesado:** repouso apagado e quase parado, com a parede em fio fino;
+  pensando firme mas lento, com sinais densos, nós acesos e a parede acesa; falando com ondas suaves saindo do
+  centro; no pedido, o fluxo vira funil para um ponto da parede, que abre em âmbar; ao permitir, um feixe
+  atravessa. A diferença vem de intensidade, densidade e brilho, não de velocidade. Nada treme: a parede só
+  respira. Toda transição leva ~0,8 s, e cada evento (pensar, falar, pedir) dá um pico de energia que sobe e
+  desce devagar.
+- **`interface/visual.json`:** velocidades máximas por estado (fluxo, sinais, ondas), energia, densidade e
+  brilho, duração das transições, pico dos eventos e respiração da parede. Recarrega ao salvar, sem reiniciar.
 - **Dois modos:** um ícone de 96×96 no canto inferior direito (só ele recebe cliques; balão curto com o fim da
-  fala) e, ao clicar nele, uma janela normal e redimensionável. Fechar a janela volta ao ícone.
+  fala) e uma janela normal e redimensionável. Clicar no ícone abre e fecha a janela; dentro dela, o "×" ou Esc
+  fecham. Fechar só volta ao ícone: não encerra o Ultron nem responde um pedido aberto, que segue no cartão.
 - **Registro da janela, só dados reais** (`ui/Registro.java`): modelo, memórias por tipo, reflexão em vigor,
   falas e permissões do dia (tabela `decisions`), requisições ao modelo hoje (tabela `requests`, contadas a cada
   envio ao OpenRouter, por conversa, memória e reflexão) e últimas ações.
@@ -112,12 +118,13 @@ e nós de decisão presos num lacre. O fluxo pressiona a parede; a permissão é
   passado só no ambiente do `qs`; nunca em argumentos ou arquivos). Uma conexão autenticada por vez; resposta
   vale só para o pedido aberto. Nada que o Ultron executa alcança o socket (runtime vazio + Landlock), lê o token
   (PIDs isolados) ou clica (sem `uinput`, sem Wayland nos comandos, sem mouse/teclado virtual nos apps).
-- **Custo:** o campo roda na GPU; a CPU só avança o relógio (20 Hz em repouso). Medido: ~1,7% de um núcleo em
-  repouso só com o ícone, ~2% com a janela aberta, ~4% pensando com a janela.
+- **Custo:** o campo roda na GPU; a CPU só avança os relógios (10 Hz em repouso, 20 Hz no resto). Medido em
+  repouso: ~1,1% de um núcleo só com o ícone, ~2,5% com a janela aberta em tela cheia.
 - **Modo demonstração, para testes:** `testes/interface-demo.py [--janela] [--retratos <pasta>]` passa pelos
   estados e por um pedido de mentira sem o Java e sem o modelo, com o mesmo protocolo e dados lidos do banco real
   só para leitura (marcados "DEMONSTRAÇÃO"). Com `ULTRON_MENTE_RETRATO=<pasta>` (também no `./ultron`), a
   interface salva um PNG do ícone e da janela a cada estado; `ULTRON_MENTE_JANELA=1` já abre a janela.
+  Com `--filme <pasta>` (ou `ULTRON_MENTE_FILME`), salva quadros a cada 100 ms e monta um GIF por estado.
   `interface/shaders/build.sh` recompila o shader (precisa do `qsb`).
 
 A personalidade mora em `identity/ultron.md`.
