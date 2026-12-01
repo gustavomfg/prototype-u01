@@ -28,21 +28,21 @@ import ultron.llm.OpenRouter;
 import ultron.tools.Proposal;
 
 /**
- * A ponte com o overlay (Quickshell): um socket Unix em $XDG_RUNTIME_DIR/ultron/, pasta 0700 e
+ * A ponte com a interface (Quickshell, interface/shell.qml): um socket Unix em $XDG_RUNTIME_DIR/ultron/, pasta 0700 e
  * socket 0600, JSON uma mensagem por linha.
  *
  * Quem pode aprovar:
  * - A sandbox das ferramentas monta um XDG_RUNTIME_DIR vazio e o Landlock nega conexão a sockets fora
  *   das pastas liberadas: nada que o Ultron execute alcança este socket.
  * - Mesmo conectado, um cliente só vale depois de mandar o token desta sessão. O token vai só no
- *   ambiente do overlay (nunca em argumentos ou arquivos); as sandboxes têm PIDs isolados e não veem
+ *   ambiente da interface (nunca em argumentos ou arquivos); as sandboxes têm PIDs isolados e não veem
  *   o /proc dele. Só um cliente autenticado por vez; os outros não recebem nada.
  * - Resposta vale só para o pedido aberto (id). Sem resposta no prazo, painel fechado ou erro: negado.
  *
- * Sem overlay, tudo aqui vira no-op e o terminal segue sozinho.
+ * Sem interface, tudo aqui vira no-op e o terminal segue sozinho.
  */
 public class Mente implements AutoCloseable {
-    /** Estados que o overlay sabe desenhar. */
+    /** Estados que a interface sabe desenhar. */
     public enum Modo { REPOUSO, PENSANDO, FALANDO, PEDINDO }
 
     /** Como um pedido terminou no painel. */
@@ -63,10 +63,11 @@ public class Mente implements AutoCloseable {
     private final String token;
     private volatile SocketChannel trusted;   // o único cliente autenticado
     private volatile String last;
+    private volatile String lastData;
     private final AtomicLong ids = new AtomicLong();
     private volatile long openId = -1;
     private volatile CompletableFuture<Decisao> open;
-    private Process overlay;
+    private Process ui;
 
     private Mente() {
         socket = null;
@@ -81,7 +82,7 @@ public class Mente implements AutoCloseable {
         Thread.ofVirtual().name("mente-accept").start(this::acceptLoop);
     }
 
-    /** Abre o socket e lança o overlay. Qualquer falha devolve off(): o terminal não depende disso. */
+    /** Abre o socket e lança a interface. Qualquer falha devolve off(): o terminal não depende disso. */
     public static Mente start(Path project) {
         String runtime = System.getenv("XDG_RUNTIME_DIR");
         if (runtime == null || System.getenv("WAYLAND_DISPLAY") == null || "0".equals(System.getenv("ULTRON_OVERLAY"))) {
@@ -89,15 +90,15 @@ public class Mente implements AutoCloseable {
         }
         try {
             Mente m = listen(Path.of(runtime, "ultron"));
-            m.launch(project.resolve("overlay"), m.socket.resolveSibling("overlay.log"));
+            m.launch(project.resolve("interface"), m.socket.resolveSibling("interface.log"));
             return m;
         } catch (Exception e) {
-            System.err.println("[overlay desligado: " + e.getMessage() + "]");
+            System.err.println("[interface desligada: " + e.getMessage() + "]");
             return off();
         }
     }
 
-    /** Só o servidor, sem lançar o overlay (testes). */
+    /** Só o servidor, sem lançar a interface (testes). */
     static Mente listen(Path dir) throws IOException {
         Files.createDirectories(dir);
         Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"));
@@ -118,9 +119,9 @@ public class Mente implements AutoCloseable {
                     .redirectOutput(ProcessBuilder.Redirect.to(log.toFile()));
             pb.environment().put("ULTRON_MENTE", socket.toString());
             pb.environment().put("ULTRON_TOKEN", token); // só no ambiente do filho
-            overlay = pb.start();
+            ui = pb.start();
         } catch (IOException e) {
-            System.err.println("[overlay não abriu (qs no PATH?): " + e.getMessage() + "]");
+            System.err.println("[interface não abriu (qs no PATH?): " + e.getMessage() + "]");
         }
     }
 
@@ -150,6 +151,7 @@ public class Mente implements AutoCloseable {
                         if (trusted != null || !sameToken(m.path("token").asString(""))) break; // derruba quem errar
                         trusted = c;
                     }
+                    if (lastData != null) send(c, lastData);
                     if (last != null) send(c, last);
                 } else if (t.equals("resposta") && c == trusted) {
                     CompletableFuture<Decisao> f = open;
@@ -173,6 +175,9 @@ public class Mente implements AutoCloseable {
         return MessageDigest.isEqual(given.getBytes(StandardCharsets.UTF_8), token.getBytes(StandardCharsets.UTF_8));
     }
 
+    /** Há interface (socket aberto), autenticada ou não. */
+    public boolean on() { return server != null; }
+
     /** Há um painel autenticado para decidir. */
     public boolean ready() { return trusted != null; }
 
@@ -189,6 +194,20 @@ public class Mente implements AutoCloseable {
         last = n.toString();
         SocketChannel c = trusted;
         if (c != null) send(c, last);
+    }
+
+    /** O registro da janela (só dados reais; ver Registro). */
+    public void data(ObjectNode registro) {
+        if (server == null) return;
+        lastData = registro.toString();
+        SocketChannel c = trusted;
+        if (c != null) send(c, lastData);
+    }
+
+    /** Um pedido foi permitido: o instante em que o feixe atravessa a parede. */
+    public void passage() {
+        SocketChannel c = trusted;
+        if (c != null) send(c, "{\"t\":\"passagem\"}");
     }
 
     /**
@@ -257,6 +276,6 @@ public class Mente implements AutoCloseable {
         SocketChannel c = trusted;
         if (c != null) try { c.close(); } catch (IOException ignored) {}
         try { Files.deleteIfExists(socket); } catch (IOException ignored) {}
-        if (overlay != null) overlay.destroy();
+        if (ui != null) ui.destroy();
     }
 }

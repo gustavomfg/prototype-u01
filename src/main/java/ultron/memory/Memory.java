@@ -60,6 +60,10 @@ public final class Memory implements AutoCloseable {
                     memory_mark INTEGER NOT NULL)""");
             st.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
             st.execute("""
+                CREATE TABLE IF NOT EXISTS decisions (
+                    id INTEGER PRIMARY KEY, at TEXT NOT NULL, tool TEXT NOT NULL,
+                    outcome TEXT NOT NULL)          -- permitido | negado | barrado""");
+            st.execute("""
                 CREATE TABLE IF NOT EXISTS requests (
                     day TEXT NOT NULL, purpose TEXT NOT NULL, n INTEGER NOT NULL,
                     PRIMARY KEY (day, purpose))""");
@@ -183,6 +187,47 @@ public final class Memory implements AutoCloseable {
         try (Statement st = db.createStatement(); ResultSet rs = st.executeQuery("SELECT * FROM reflections " + tail)) {
             while (rs.next()) out.add(new Reflection(rs.getLong("id"), rs.getString("gustavo"), rs.getString("mundo"),
                     rs.getString("si"), rs.getString("at"), rs.getString("origin"), rs.getLong("memory_mark")));
+        }
+        return out;
+    }
+
+    /** Uma permissão decidida (permitido, negado) ou barrada pela trava antes de perguntar. */
+    public synchronized void recordDecision(String tool, String outcome) throws SQLException {
+        try (PreparedStatement ps = db.prepareStatement("INSERT INTO decisions(at, tool, outcome) VALUES (?,?,?)")) {
+            ps.setString(1, now()); ps.setString(2, tool); ps.setString(3, outcome);
+            ps.executeUpdate();
+        }
+    }
+
+    /** Decisões de hoje por resultado. */
+    public synchronized java.util.Map<String, Integer> decisionsToday() throws SQLException {
+        return countBy("SELECT outcome, COUNT(*) FROM decisions WHERE at LIKE ? GROUP BY outcome",
+                java.time.LocalDate.now() + "%");
+    }
+
+    /** Memórias por tipo (gustavo, mundo, si). */
+    public synchronized java.util.Map<String, Integer> memoriesByKind() throws SQLException {
+        return countBy("SELECT kind, COUNT(*) FROM memories GROUP BY kind", null);
+    }
+
+    /** Falas de Gustavo hoje. */
+    public synchronized int userMessagesToday() throws SQLException {
+        try (PreparedStatement ps = db.prepareStatement("SELECT COUNT(*) FROM messages WHERE role = 'user' AND at LIKE ?")) {
+            ps.setString(1, java.time.LocalDate.now() + "%");
+            try (ResultSet rs = ps.executeQuery()) { return rs.getInt(1); }
+        }
+    }
+
+    /** As últimas ações (eventos de ferramenta), da mais nova para a mais antiga. */
+    public synchronized List<Msg> recentEvents(int limit) throws SQLException {
+        return msgs("SELECT * FROM messages WHERE role = 'event' ORDER BY id DESC LIMIT ?", limit);
+    }
+
+    private java.util.Map<String, Integer> countBy(String sql, String param) throws SQLException {
+        java.util.Map<String, Integer> out = new java.util.TreeMap<>();
+        try (PreparedStatement ps = db.prepareStatement(sql)) {
+            if (param != null) ps.setString(1, param);
+            try (ResultSet rs = ps.executeQuery()) { while (rs.next()) out.put(rs.getString(1), rs.getInt(2)); }
         }
         return out;
     }

@@ -413,7 +413,7 @@ public final class Gate {
             }
         }
         if (hasRuntime) {
-            b.addAll(List.of("--tmpfs", runtime)); // Hyprland, D-Bus, systemd --user, chaveiro, at-spi, o overlay
+            b.addAll(List.of("--tmpfs", runtime)); // Hyprland, D-Bus, systemd --user, chaveiro, at-spi, a interface
             if (app) {
                 b.addAll(List.of("--bind", wl.toString(), runtime + "/wayland-0", "--setenv", "WAYLAND_DISPLAY", "wayland-0"));
                 b.addAll(List.of("--bind-try", runtime + "/pulse", runtime + "/pulse")); // áudio

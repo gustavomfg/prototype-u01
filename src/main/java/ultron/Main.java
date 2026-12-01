@@ -20,6 +20,7 @@ import ultron.mind.Context;
 import ultron.mind.Reflection;
 import ultron.ui.Mente;
 import ultron.ui.PanelApprover;
+import ultron.ui.Registro;
 import ultron.ui.Mente.Modo;
 import ultron.tools.Approver;
 import ultron.tools.Gate;
@@ -38,9 +39,24 @@ public final class Main {
     private static final String COMMANDS = "/sair /memoria /lembrar /esquecer <n> /refletir /reflexoes [n] "
             + "/reverter <n> /limpar /modelo <id>";
 
-    // A tela (overlay) e de onde ela tira a contagem de memórias. Sem overlay, show() não faz nada.
+    // A tela (interface) e de onde ela tira os dados. Sem interface, show() e showData() não fazem nada.
     private static Mente mente = Mente.off();
     private static Memory memoryForFace;
+    private static OpenRouter llmForFace;
+
+    /** Atualiza o registro da janela com os números do banco agora. */
+    private static void showData() {
+        if (!mente.on() || memoryForFace == null) return;
+        try {
+            mente.data(Registro.build(memoryForFace, llmForFace.model()));
+        } catch (Exception ignored) {}
+    }
+
+    /** Guarda a decisão de uma permissão (para o registro do dia) e atualiza a tela. */
+    private static void decided(String tool, String outcome) {
+        try { if (memoryForFace != null) memoryForFace.recordDecision(tool, outcome); } catch (Exception ignored) {}
+        showData();
+    }
 
     private static void show(Modo modo, String line) {
         int n = 0;
@@ -70,7 +86,10 @@ public final class Main {
         Approver approver = p -> {
             show(Modo.PEDINDO, p.why());
             try {
-                return new PanelApprover(mente, terminal).approve(p);
+                boolean ok = new PanelApprover(mente, terminal).approve(p);
+                decided(p.tool(), ok ? "permitido" : "negado");
+                if (ok) mente.passage(); // o único momento em que ele atravessa
+                return ok;
             } finally {
                 show(Modo.PENSANDO, "");
             }
@@ -84,8 +103,10 @@ public final class Main {
         try (Memory memory = new Memory(dbPath); Mente face = Mente.start(project)) {
             mente = face;
             memoryForFace = memory;
-            llm.counter(memory::countRequest); // requisições ao modelo, por dia e finalidade
+            llmForFace = llm;
+            llm.counter(purpose -> { memory.countRequest(purpose); showData(); }); // requisições ao modelo
             show(Modo.REPOUSO, "");
+            showData();
             Context context = new Context(identity, memory);
             Digest digest = new Digest(memory, llm);
             Reflection reflection = new Reflection(memory, msgs -> llm.complete(msgs, "reflexão"), identity);
@@ -120,6 +141,7 @@ public final class Main {
                     String reply = respond(llm, context, gate, toolDefs, memory, history);
                     memory.addMessage("assistant", reply);
                     show(Modo.REPOUSO, reply);
+                    showData();
                 } catch (Exception e) {
                     while (history.size() > mark + 1) history.removeLast(); // descarta a rodada quebrada
                     System.out.print(RESET + AMBER + "\n[falha: " + e.getMessage() + "]");
@@ -171,6 +193,8 @@ public final class Main {
                 String result = gate.handle(call.name(), callArgs);
                 history.add(OpenRouter.toolResult(call.id(), result));
                 memory.addMessage("event", call.name() + " " + callArgs + " → " + firstLine(result));
+                if (result.startsWith("Bloqueado")) decided(call.name(), "barrado");
+                else showData();
                 if (result.startsWith("Bloqueado")) System.out.println(AMBER + "\n[" + result + "]" + RESET);
             }
             System.out.println();
