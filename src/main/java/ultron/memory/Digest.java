@@ -82,7 +82,7 @@ public final class Digest {
             String answer = llm.complete(List.of(
                     OpenRouter.msg("system", PROMPT),
                     OpenRouter.msg("user", "## Já lembrado\n" + (known.isEmpty() ? "(nada ainda)" : known)
-                            + "\n\n## Conversa nova\n" + transcript)));
+                            + "\n\n## Conversa nova\n" + transcript)), "memória");
 
             int added = 0;
             for (JsonNode item : parseArray(answer)) {

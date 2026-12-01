@@ -59,6 +59,10 @@ public final class Memory implements AutoCloseable {
                     origin TEXT NOT NULL,          -- reflexão | reversão para #n
                     memory_mark INTEGER NOT NULL)""");
             st.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS requests (
+                    day TEXT NOT NULL, purpose TEXT NOT NULL, n INTEGER NOT NULL,
+                    PRIMARY KEY (day, purpose))""");
         }
         try (PreparedStatement ps = db.prepareStatement(
                 "INSERT INTO conversations(started_at) VALUES (?)", Statement.RETURN_GENERATED_KEYS)) {
@@ -179,6 +183,25 @@ public final class Memory implements AutoCloseable {
         try (Statement st = db.createStatement(); ResultSet rs = st.executeQuery("SELECT * FROM reflections " + tail)) {
             while (rs.next()) out.add(new Reflection(rs.getLong("id"), rs.getString("gustavo"), rs.getString("mundo"),
                     rs.getString("si"), rs.getString("at"), rs.getString("origin"), rs.getLong("memory_mark")));
+        }
+        return out;
+    }
+
+    /** Mais uma requisição enviada ao modelo hoje (conta também as que falharem: o limite conta igual). */
+    public synchronized void countRequest(String purpose) throws SQLException {
+        try (PreparedStatement ps = db.prepareStatement(
+                "INSERT INTO requests(day, purpose, n) VALUES (?,?,1) ON CONFLICT(day, purpose) DO UPDATE SET n = n + 1")) {
+            ps.setString(1, java.time.LocalDate.now().toString()); ps.setString(2, purpose);
+            ps.executeUpdate();
+        }
+    }
+
+    /** Requisições de hoje por finalidade (conversa, memória, reflexão). */
+    public synchronized java.util.Map<String, Integer> requestsToday() throws SQLException {
+        java.util.Map<String, Integer> out = new java.util.TreeMap<>();
+        try (PreparedStatement ps = db.prepareStatement("SELECT purpose, n FROM requests WHERE day = ?")) {
+            ps.setString(1, java.time.LocalDate.now().toString());
+            try (ResultSet rs = ps.executeQuery()) { while (rs.next()) out.put(rs.getString(1), rs.getInt(2)); }
         }
         return out;
     }

@@ -60,11 +60,22 @@ public final class OpenRouter {
         this.model = model;
     }
 
+    /** Quem conta cada requisição enviada (o plano gratuito tem limite diário). */
+    @FunctionalInterface
+    public interface Counter { void count(String purpose) throws Exception; }
+    private volatile Counter counter = purpose -> {};
+    public void counter(Counter c) { this.counter = c; }
+
+    private void counted(String purpose) {
+        try { counter.count(purpose); } catch (Exception ignored) {} // contar nunca impede a requisição
+    }
+
     public String model() { return model; }
     public void model(String m) { this.model = m; }
 
     /** Streaming: entrega cada pedaço de texto a onToken; acumula os pedidos de ferramenta. */
     public Reply stream(List<ObjectNode> messages, ArrayNode tools, Consumer<String> onToken) throws Exception {
+        counted("conversa");
         HttpResponse<InputStream> res = http.send(request(messages, tools, true), HttpResponse.BodyHandlers.ofInputStream());
         try (BufferedReader in = new BufferedReader(new InputStreamReader(res.body(), StandardCharsets.UTF_8))) {
             if (res.statusCode() != 200) {
@@ -105,7 +116,8 @@ public final class OpenRouter {
     }
 
     /** Sem streaming nem ferramentas: para trabalho interno (digerir memórias, refletir). */
-    public String complete(List<ObjectNode> messages) throws Exception {
+    public String complete(List<ObjectNode> messages, String purpose) throws Exception {
+        counted(purpose);
         HttpResponse<String> res = http.send(request(messages, null, false), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         if (res.statusCode() != 200) throw new RuntimeException("OpenRouter HTTP " + res.statusCode() + ": " + res.body());
         JsonNode body = JSON.readTree(res.body());

@@ -84,10 +84,11 @@ public final class Main {
         try (Memory memory = new Memory(dbPath); Mente face = Mente.start(project)) {
             mente = face;
             memoryForFace = memory;
+            llm.counter(memory::countRequest); // requisições ao modelo, por dia e finalidade
             show(Modo.REPOUSO, "");
             Context context = new Context(identity, memory);
             Digest digest = new Digest(memory, llm);
-            Reflection reflection = new Reflection(memory, llm::complete, identity);
+            Reflection reflection = new Reflection(memory, msgs -> llm.complete(msgs, "reflexão"), identity);
             // Sobras de sessões encerradas à força; depois, reflete se estiver na hora.
             digest.maybeInBackground(true, reflection::maybe);
 
