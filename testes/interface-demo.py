@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Demonstração da interface (interface/shell.qml) sem o Java e sem o modelo.
+"""Demonstração da interface (interface/shell.qml) sem o Java e sem o modelo, para testes.
+
+Fala o mesmo protocolo do Java (ui/Mente): ola com token, estado, dados, pedido, fim_pedido, passagem.
 
 Os dados do registro vêm do banco real, aberto só para leitura. O pedido de permissão é de mentira:
 clicar em Permitir ou Negar só imprime a resposta aqui.
@@ -36,9 +38,14 @@ def real_data():
     events = con.execute("select at, content from messages where role='event' order by id desc").fetchall()
     def ok(c): return not (c.endswith("→ Gustavo negou.") or "→ Bloqueado" in c)
     todays = [c for a, c in events if a.startswith(today[:-1])]
-    d["hoje"]["permissoes"] = len(todays)
-    d["hoje"]["permitidas"] = sum(1 for c in todays if ok(c))
-    d["hoje"]["negadas"] = len(todays) - d["hoje"]["permitidas"]
+    try:  # as mesmas decisões que o Java grava (ui/Registro), quando o banco já tem a tabela
+        dec = dict(con.execute("select outcome, count(*) from decisions where at like ? group by outcome", (today,)).fetchall())
+        d["hoje"]["permitidas"] = dec.get("permitido", 0)
+        d["hoje"]["negadas"] = dec.get("negado", 0) + dec.get("barrado", 0)
+    except sqlite3.OperationalError:  # banco antigo: estima pelos eventos de ferramenta
+        d["hoje"]["permitidas"] = sum(1 for c in todays if ok(c))
+        d["hoje"]["negadas"] = len(todays) - d["hoje"]["permitidas"]
+    d["hoje"]["permissoes"] = d["hoje"]["permitidas"] + d["hoje"]["negadas"]
     try:  # contadas pelo próprio programa a cada envio ao OpenRouter
         req = dict(con.execute("select purpose, n from requests where day = ?", (date.today().isoformat(),)).fetchall())
     except sqlite3.OperationalError:

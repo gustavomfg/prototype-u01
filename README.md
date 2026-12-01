@@ -88,39 +88,36 @@ Efeitos colaterais esperados: comandos do Ultron não usam `ssh`/`gpg`, `git pus
 apps abertos por ele não usam D-Bus (sem notificações, sem falar com uma instância já aberta do mesmo app),
 não rodam em X11 e apps Flatpak não abrem (o bwrap aninhado é barrado).
 
-## A Mente na tela
-Um painel no canto inferior direito (Quickshell, `overlay/shell.qml`), na direção visual "C · Mente":
-filamentos neurais em osso (`#e9dcc9`) sobre `#0d070c`, fonte Archivo (OFL, em `overlay/fonts/`), estados
-repouso, pensando, falando e pedindo permissão (âmbar `#ffb020`). Os ramos crescem com as memórias (até 100).
-- É uma instância separada (`qs -p overlay`): não mexe no noctalia nem no `hyprland.lua`. O `./ultron` abre o
-  painel ao iniciar e ele fecha junto; `ULTRON_OVERLAY=0` desliga. Não recebe cliques nem teclado.
-- O Java fala com ele por `$XDG_RUNTIME_DIR/ultron/mente.sock` (pasta 0700, socket 0600), JSON por linha.
-  As sandboxes não enxergam essa pasta e o Landlock negaria a conexão de qualquer jeito.
-- **Pedidos de permissão:** com o painel aberto, a decisão sai dos botões Permitir e Negar, que mostram o
-  motivo e o comando ou caminho completo (o terminal mostra o mesmo pedido e o resultado). Só o mouse decide;
-  os botões armam depois de 0,8 s; enquanto há pedido, o painel sobe para a camada `Overlay` (acima de tela
-  cheia) e só o cartão recebe cliques. Sem resposta em 60 s, painel fechado, erro ou resposta malformada:
-  negado. Sem painel, o terminal pergunta como antes.
+## A Mente na tela: A Contenção
+`interface/shell.qml` (Quickshell) com o campo em `interface/shaders/campo.frag`: feixes neurais com sinais
+e nós de decisão presos num lacre. O fluxo pressiona a parede; a permissão é o único momento em que algo passa.
+- **Estados pelo movimento:** repouso apagado e quase parado, com a parede em fio fino; pensando com sinais
+  densos e rápidos, nós acesos e a parede acesa e tremendo; falando com anéis claros saindo do centro; no
+  pedido, o fluxo vira funil para um ponto da parede, que abre em âmbar; ao permitir, um feixe atravessa.
+- **Dois modos:** um ícone de 96×96 no canto inferior direito (só ele recebe cliques; balão curto com o fim da
+  fala) e, ao clicar nele, uma janela normal e redimensionável. Fechar a janela volta ao ícone.
+- **Registro da janela, só dados reais** (`ui/Registro.java`): modelo, memórias por tipo, reflexão em vigor,
+  falas e permissões do dia (tabela `decisions`), requisições ao modelo hoje (tabela `requests`, contadas a cada
+  envio ao OpenRouter, por conversa, memória e reflexão) e últimas ações.
+- **Instância separada** (`qs -p interface`): não mexe no noctalia nem no `hyprland.lua`. O `./ultron` abre a
+  interface ao iniciar e ela fecha junto; `ULTRON_OVERLAY=0` desliga, e o terminal segue igual.
+- **Protocolo:** `$XDG_RUNTIME_DIR/ultron/mente.sock` (pasta 0700, socket 0600), JSON por linha: `ola`
+  (token), `estado`, `dados`, `pedido`, `resposta`, `fim_pedido`, `passagem`.
+- **Pedidos de permissão:** com a interface aberta, a decisão sai do cartão que se abre sobre o ícone, com o
+  motivo, o comando ou caminho completo, Permitir e Negar (o terminal mostra o mesmo pedido e o resultado). Só o
+  mouse decide; os botões armam depois de 0,8 s; com pedido aberto, a superfície sobe para a camada `Overlay`
+  (acima de tela cheia) e só o cartão e o ícone recebem cliques. A janela normal nunca tem botões. Sem resposta
+  em 60 s, interface fechada, erro ou resposta malformada: negado. Sem interface, o terminal pergunta.
 - **Quem pode aprovar:** só a conexão que apresentar o token da sessão (256 bits, gerado a cada execução,
-  passado só no ambiente do `qs`; nunca em argumentos ou arquivos). Um painel autenticado por vez; resposta vale
-  só para o pedido aberto. Nada que o Ultron executa alcança o socket (runtime vazio + Landlock), lê o token
+  passado só no ambiente do `qs`; nunca em argumentos ou arquivos). Uma conexão autenticada por vez; resposta
+  vale só para o pedido aberto. Nada que o Ultron executa alcança o socket (runtime vazio + Landlock), lê o token
   (PIDs isolados) ou clica (sem `uinput`, sem Wayland nos comandos, sem mouse/teclado virtual nos apps).
-- Custo: árvore pintada uma vez, balanço na GPU, impulsos a 30 fps (10 em repouso): ~2% de CPU parado.
-- `testes/mente-demo.py` passa pelos estados sem o Java; com `ULTRON_MENTE_RETRATO=<pasta>` salva um PNG de cada.
-
-## A Contenção (protótipo da nova interface)
-`interface/` substitui o painel acima quando for ligada ao Java; por enquanto roda só em demonstração.
-Um campo de feixes neurais (shader em `interface/shaders/campo.frag`) preso num lacre: em repouso, fluxo
-lento; pensando, sinais rápidos, nós de decisão acesos e a parede tremendo; falando, ondas do centro; no
-pedido, o fluxo vira funil para um ponto da parede, que abre em âmbar; ao permitir, um feixe atravessa.
-- Ícone de 96×96 no canto (só ele recebe cliques; balão curto com o fim da fala) e janela normal ao clicar.
-- O cartão do pedido mantém as regras do painel; a janela nunca tem botões.
-- O registro da janela mostra só dados reais: modelo, memórias, reflexão, falas e permissões do dia,
-  requisições ao modelo hoje (contadas pelo programa em `requests`, por conversa, memória e reflexão) e
-  últimas ações.
-- Contraste: em repouso o campo fica apagado e a parede é um fio; ela só engrossa e acende sob pressão.
-- CPU medida: ~1,8% em repouso só com o ícone, ~2% com a janela, ~4% pensando com a janela.
-- `testes/interface-demo.py [--janela] [--retratos <pasta>]`: passa pelos estados sem o Java e sem o
-  modelo, com dados lidos do banco real só para leitura. `interface/shaders/build.sh` recompila o shader.
+- **Custo:** o campo roda na GPU; a CPU só avança o relógio (20 Hz em repouso). Medido: ~1,7% de um núcleo em
+  repouso só com o ícone, ~2% com a janela aberta, ~4% pensando com a janela.
+- **Modo demonstração, para testes:** `testes/interface-demo.py [--janela] [--retratos <pasta>]` passa pelos
+  estados e por um pedido de mentira sem o Java e sem o modelo, com o mesmo protocolo e dados lidos do banco real
+  só para leitura (marcados "DEMONSTRAÇÃO"). Com `ULTRON_MENTE_RETRATO=<pasta>` (também no `./ultron`), a
+  interface salva um PNG do ícone e da janela a cada estado; `ULTRON_MENTE_JANELA=1` já abre a janela.
+  `interface/shaders/build.sh` recompila o shader (precisa do `qsb`).
 
 A personalidade mora em `identity/ultron.md`.
