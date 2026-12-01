@@ -115,7 +115,10 @@ lento; pensando, sinais rápidos, nós de decisão acesos e a parede tremendo; f
 pedido, o fluxo vira funil para um ponto da parede, que abre em âmbar; ao permitir, um feixe atravessa.
 - Ícone de 96×96 no canto (só ele recebe cliques; balão curto com o fim da fala) e janela normal ao clicar.
 - O cartão do pedido mantém as regras do painel; a janela nunca tem botões.
-- O registro da janela mostra só dados reais (modelo, memórias, reflexão, falas e pedidos do dia, últimas ações).
+- O registro da janela mostra só dados reais: modelo, memórias, reflexão, falas e permissões do dia,
+  requisições ao modelo hoje (contadas pelo programa em `requests`, por conversa, memória e reflexão) e
+  últimas ações.
+- Contraste: em repouso o campo fica apagado e a parede é um fio; ela só engrossa e acende sob pressão.
 - CPU medida: ~1,8% em repouso só com o ícone, ~2% com a janela, ~4% pensando com a janela.
 - `testes/interface-demo.py [--janela] [--retratos <pasta>]`: passa pelos estados sem o Java e sem o
   modelo, com dados lidos do banco real só para leitura. `interface/shaders/build.sh` recompila o shader.

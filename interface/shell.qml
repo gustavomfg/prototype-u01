@@ -179,7 +179,7 @@ ShellRoot {
                 visible: !root.asking && icon.visible && text !== ""
                          && (root.mode === "falando" || balloonHide.running)
                 anchors { right: icon.left; bottom: icon.bottom; rightMargin: 10 }
-                width: Math.min(300, balloonText.implicitWidth + 28)
+                width: Math.min(340, balloonText.implicitWidth + 28)
                 height: balloonText.implicitHeight + 20
                 radius: 10
                 color: "#0c0e12"
@@ -188,13 +188,13 @@ ShellRoot {
                 Text {
                     id: balloonText
                     anchors.centerIn: parent
-                    width: Math.min(272, implicitWidth)
+                    width: Math.min(312, implicitWidth)
                     text: balloon.text
                     color: root.bone
                     wrapMode: Text.WordWrap
                     maximumLineCount: 3
                     font.family: archivo.name
-                    font.pixelSize: 13
+                    font.pixelSize: 15
                     lineHeight: 1.2
                 }
             }
@@ -354,7 +354,7 @@ ShellRoot {
                              pedindo: "contido · aguardando você" })[root.mode] ?? root.mode
                     color: root.mode === "pedindo" ? root.amber : root.dim
                     font.family: root.mono
-                    font.pixelSize: 12
+                    font.pixelSize: 14
                 }
             }
 
@@ -377,7 +377,7 @@ ShellRoot {
                 maximumLineCount: 3
                 elide: Text.ElideLeft
                 font.family: archivo.name
-                font.pixelSize: 22
+                font.pixelSize: 28
                 font.weight: Font.Light
                 lineHeight: 1.25
             }
@@ -386,18 +386,18 @@ ShellRoot {
             Rectangle {
                 id: ledger
                 anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
-                width: Math.min(320, parent.width * 0.34)
+                width: Math.min(400, parent.width * 0.36)
                 color: "#090a0e"
                 Rectangle { width: 1; anchors { left: parent.left; top: parent.top; bottom: parent.bottom } color: "#1d2023" }
 
                 Column {
-                    anchors { fill: parent; margins: 22 }
-                    spacing: 18
+                    anchors { fill: parent; margins: 26 }
+                    spacing: 22
 
                     component Label: Text {
                         color: root.dim
                         font.family: archivo.name
-                        font.pixelSize: 10
+                        font.pixelSize: 12
                         font.weight: Font.Bold
                         font.letterSpacing: 2
                         font.variableAxes: { "wdth": 112 }
@@ -405,7 +405,7 @@ ShellRoot {
                     component Value: Text {
                         color: "#e6e8e1"
                         font.family: root.mono
-                        font.pixelSize: 13
+                        font.pixelSize: 16
                         elide: Text.ElideRight
                         width: parent.width
                     }
@@ -415,7 +415,7 @@ ShellRoot {
                         text: "DEMONSTRAÇÃO · sem modelo · dados lidos do banco real"
                         color: root.amber
                         font.family: root.mono
-                        font.pixelSize: 10
+                        font.pixelSize: 12
                         wrapMode: Text.WordWrap
                         width: parent.width
                     }
@@ -429,6 +429,8 @@ ShellRoot {
                         spacing: 4; width: parent.width
                         Label { text: "MEMÓRIAS" }
                         Value {
+                            wrapMode: Text.WordWrap
+                            elide: Text.ElideNone
                             text: root.data.memorias === undefined ? "—"
                                   : root.data.memorias.total + "   gustavo " + root.data.memorias.gustavo
                                     + " · mundo " + root.data.memorias.mundo + " · si " + root.data.memorias.si
@@ -440,20 +442,41 @@ ShellRoot {
                         Value { text: root.data.reflexao ?? "nenhuma ainda" }
                     }
                     Column {
-                        spacing: 6; width: parent.width
+                        spacing: 8; width: parent.width
                         Label { text: "HOJE" }
                         Grid {
-                            columns: 2; columnSpacing: 16; rowSpacing: 4
-                            component Num: Text { color: "#e6e8e1"; font.family: root.mono; font.pixelSize: 20 }
-                            component Cap: Text { color: root.dim; font.family: root.mono; font.pixelSize: 11 }
+                            columns: 2; columnSpacing: 22; rowSpacing: 4
+                            component Num: Text { color: "#e6e8e1"; font.family: root.mono; font.pixelSize: 28 }
+                            component Cap: Text { color: root.dim; font.family: root.mono; font.pixelSize: 13 }
                             Num { text: root.data.hoje?.falas ?? "—" }
-                            Num { text: root.data.hoje?.pedidos ?? "—" }
+                            Num { text: root.data.hoje?.permissoes ?? "—" }
                             Cap { text: "falas suas" }
-                            Cap { text: "pedidos" }
-                            Num { text: root.data.hoje?.permitidos ?? "—"; color: root.amber }
-                            Num { text: root.data.hoje?.negados ?? "—" }
-                            Cap { text: "permitidos" }
-                            Cap { text: "negados ou barrados" }
+                            Cap { text: "permissões pedidas" }
+                            Num { text: root.data.hoje?.permitidas ?? "—"; color: root.amber }
+                            Num { text: root.data.hoje?.negadas ?? "—" }
+                            Cap { text: "permitidas" }
+                            Cap { text: "negadas ou barradas" }
+                        }
+                    }
+                    Column {
+                        spacing: 4; width: parent.width
+                        Label { text: "REQUISIÇÕES AO MODELO HOJE" }
+                        Text {
+                            text: root.data.requisicoes?.total ?? "—"
+                            color: "#e6e8e1"
+                            font.family: root.mono
+                            font.pixelSize: 28
+                        }
+                        Text {
+                            width: parent.width
+                            text: root.data.requisicoes === undefined ? "" :
+                                  "conversa " + (root.data.requisicoes.conversa ?? 0)
+                                  + " · memória " + (root.data.requisicoes["memória"] ?? 0)
+                                  + " · reflexão " + (root.data.requisicoes["reflexão"] ?? 0)
+                            color: root.dim
+                            font.family: root.mono
+                            font.pixelSize: 13
+                            wrapMode: Text.WordWrap
                         }
                     }
                     Column {
@@ -468,7 +491,7 @@ ShellRoot {
                                 color: modelData.ok ? "#e6e8e1" : root.dim
                                 elide: Text.ElideRight
                                 font.family: root.mono
-                                font.pixelSize: 11
+                                font.pixelSize: 13
                             }
                         }
                         Text {
@@ -476,7 +499,7 @@ ShellRoot {
                             text: "nenhuma"
                             color: root.dim
                             font.family: root.mono
-                            font.pixelSize: 11
+                            font.pixelSize: 13
                         }
                     }
                 }

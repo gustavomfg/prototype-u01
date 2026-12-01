@@ -36,9 +36,14 @@ def real_data():
     events = con.execute("select at, content from messages where role='event' order by id desc").fetchall()
     def ok(c): return not (c.endswith("→ Gustavo negou.") or "→ Bloqueado" in c)
     todays = [c for a, c in events if a.startswith(today[:-1])]
-    d["hoje"]["pedidos"] = len(todays)
-    d["hoje"]["permitidos"] = sum(1 for c in todays if ok(c))
-    d["hoje"]["negados"] = len(todays) - d["hoje"]["permitidos"]
+    d["hoje"]["permissoes"] = len(todays)
+    d["hoje"]["permitidas"] = sum(1 for c in todays if ok(c))
+    d["hoje"]["negadas"] = len(todays) - d["hoje"]["permitidas"]
+    try:  # contadas pelo próprio programa a cada envio ao OpenRouter
+        req = dict(con.execute("select purpose, n from requests where day = ?", (date.today().isoformat(),)).fetchall())
+    except sqlite3.OperationalError:
+        req = {}  # banco ainda sem a tabela: o Ultron novo ainda não rodou
+    d["requisicoes"] = {"total": sum(req.values()), **req}
     def short(c):
         tool, _, rest = c.partition(" ")
         try:
