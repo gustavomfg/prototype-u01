@@ -299,7 +299,7 @@ ShellRoot {
             // o ícone: o campo em miniatura, num lacre quadrado
             Item {
                 id: icon
-                visible: !root.windowOpen || root.asking
+                // sempre à vista: clicar alterna a janela (no Hyprland a janela não tem botão de fechar)
                 width: 96; height: 96
                 anchors { right: parent.right; bottom: parent.bottom }
                 Rectangle { anchors.fill: parent; radius: 24; color: root.ink; opacity: 0.92 }
@@ -308,7 +308,7 @@ ShellRoot {
                     anchors.fill: parent
                     acceptedButtons: Qt.LeftButton
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: root.windowOpen = true
+                    onClicked: root.windowOpen = !root.windowOpen
                 }
             }
         }
@@ -323,11 +323,15 @@ ShellRoot {
         implicitWidth: 1120
         implicitHeight: 720
         minimumSize: Qt.size(720, 460)
-        onVisibleChanged: if (!visible) root.windowOpen = false // fechar a janela volta ao ícone
+        // fechar a janela só volta ao ícone: não encerra o Ultron nem responde pedido aberto (o cartão segue)
+        onVisibleChanged: if (!visible) root.windowOpen = false
 
         Item {
             id: bigFace
             anchors.fill: parent
+            // Esc fecha a janela. Só isso: os botões de permissão ficam no cartão do ícone, sem teclado.
+            focus: true
+            Keys.onEscapePressed: event => { root.windowOpen = false; event.accepted = true; }
 
             // o campo ocupa tudo à esquerda do registro
             Campo {
@@ -382,6 +386,33 @@ ShellRoot {
                 lineHeight: 1.25
             }
 
+            // o "×": fecha a janela (volta ao ícone)
+            Rectangle {
+                id: closeBox
+                z: 10
+                anchors { right: parent.right; top: parent.top; margins: 12 }
+                width: 36; height: 36; radius: 8
+                color: closeArea.containsMouse ? "#1a1d22" : "transparent"
+                border.width: 1
+                border.color: closeArea.containsMouse ? "#4a4f49" : "transparent"
+                Canvas {
+                    anchors.centerIn: parent
+                    width: 14; height: 14
+                    onPaint: {
+                        const g = getContext("2d");
+                        g.strokeStyle = "#c7ccc2"; g.lineWidth = 1.6; g.lineCap = "round";
+                        g.beginPath(); g.moveTo(1, 1); g.lineTo(13, 13); g.moveTo(13, 1); g.lineTo(1, 13); g.stroke();
+                    }
+                }
+                MouseArea {
+                    id: closeArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.windowOpen = false
+                }
+            }
+
             // o registro: só dados reais do programa
             Rectangle {
                 id: ledger
@@ -391,7 +422,7 @@ ShellRoot {
                 Rectangle { width: 1; anchors { left: parent.left; top: parent.top; bottom: parent.bottom } color: "#1d2023" }
 
                 Column {
-                    anchors { fill: parent; margins: 26 }
+                    anchors { fill: parent; margins: 26; topMargin: 58 } // espaço para o "×"
                     spacing: 22
 
                     component Label: Text {
