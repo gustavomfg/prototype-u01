@@ -2,3 +2,7 @@ target/
 *.env
 .env*
 *.db
+
+# voz (etapa 6): ambiente Python e modelos baixados, ver README
+.venv/
+voz/modelos/

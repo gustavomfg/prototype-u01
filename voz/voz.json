@@ -1,0 +1,54 @@
+{
+  "_leia": "Voz do Ultron. 'perfil' escolhe qual dos perfis abaixo vale. Afine ouvindo: testes/voz-amostras.py gera um WAV de cada perfil com a mesma frase.",
+
+  "motor": "piper",
+  "voz": "pt_BR-faber-medium",
+  "perfil": "B",
+
+  "_campos": {
+    "velocidade": "1 = normal; menor = mais lento (0.8 é bem pausado)",
+    "pausa_frase_s": "silêncio entre frases",
+    "pausa_virgula_s": "silêncio em vírgula, ponto e vírgula, dois-pontos e travessão",
+    "tom_semitons": "negativo = mais grave",
+    "formante": "preservado (voz natural, só mais grave) ou deslocado (corpo maior, mais sintético)",
+    "graves_db": "reforço em ~110 Hz",
+    "brilho_db": "reforço acima de ~3,8 kHz: o 'fio' metálico",
+    "metal": "ressonância de pente: intensidade 0..1 e atraso em ms (curto = mais agudo e metálico)",
+    "flanger": "profundidade 0..10 e velocidade em Hz (0.1 a 10); profundidade 0 desliga",
+    "reverb": "sala curta: intensidade 0..1 e tamanho em ms; 0 desliga",
+    "volume_db": "ganho final (há um limitador depois)"
+  },
+
+  "perfis": {
+    "A": {
+      "_nome": "contido: quase natural, só mais grave e lento, metal discreto",
+      "velocidade": 0.86, "pausa_frase_s": 0.55, "pausa_virgula_s": 0.22,
+      "tom_semitons": -2.0, "formante": "preservado",
+      "graves_db": 3.0, "brilho_db": 1.5,
+      "metal": { "intensidade": 0.18, "atraso_ms": 8.0 },
+      "flanger": { "profundidade": 0.0, "velocidade_hz": 0.1 },
+      "reverb": { "intensidade": 0.18, "tamanho_ms": 45 },
+      "volume_db": 0.0
+    },
+    "B": {
+      "_nome": "ressonante: grave, lento, brilho metálico claro, sala curta",
+      "velocidade": 0.80, "pausa_frase_s": 0.70, "pausa_virgula_s": 0.30,
+      "tom_semitons": -3.5, "formante": "deslocado",
+      "graves_db": 4.0, "brilho_db": 3.0,
+      "metal": { "intensidade": 0.32, "atraso_ms": 6.5 },
+      "flanger": { "profundidade": 0.8, "velocidade_hz": 0.10 },
+      "reverb": { "intensidade": 0.24, "tamanho_ms": 55 },
+      "volume_db": 0.0
+    },
+    "C": {
+      "_nome": "sintético: mais grave e mais máquina, metal forte, ainda inteligível",
+      "velocidade": 0.78, "pausa_frase_s": 0.75, "pausa_virgula_s": 0.32,
+      "tom_semitons": -4.5, "formante": "deslocado",
+      "graves_db": 5.0, "brilho_db": 4.0,
+      "metal": { "intensidade": 0.45, "atraso_ms": 5.0 },
+      "flanger": { "profundidade": 1.6, "velocidade_hz": 0.12 },
+      "reverb": { "intensidade": 0.28, "tamanho_ms": 60 },
+      "volume_db": -1.0
+    }
+  }
+}

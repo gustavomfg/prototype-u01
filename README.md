@@ -127,4 +127,33 @@ e nós de decisão presos num lacre. O fluxo pressiona a parede; a permissão é
   Com `--filme <pasta>` (ou `ULTRON_MENTE_FILME`), salva quadros a cada 100 ms e monta um GIF por estado.
   `interface/shaders/build.sh` recompila o shader (precisa do `qsb`).
 
+## Voz (etapa 6)
+TTS local, sem rede e sem gastar requisições: Piper com a voz `pt_BR-faber-medium` (a mais grave e natural das
+comparadas), tratada pelo `ffmpeg` do sistema. `voz/falar.py` lê o texto, sintetiza oração a oração com as
+pausas do perfil e aplica tom, graves, brilho, ressonância metálica (pente curto), flanger lento, reverb curto e
+limitador. **Todos os valores ficam em `voz/voz.json`** (perfis A, B e C; `"perfil"` escolhe o que vale).
+`testes/voz-amostras.py <pasta> ["frase"] [--tocar]` gera um WAV de cada perfil para comparar.
+
+A síntese roda na jaula de comandos (sem sessão, TCP só 80/443/53, projeto só leitura) e o áudio toca na jaula de
+aplicativos, que só libera o `pulse`; as regras de segurança são as mesmas.
+
+### O que baixar (nada vai para o sistema: tudo fica na pasta do projeto, fora do git)
+O ambiente Python fica em `.venv/` e os modelos em `voz/modelos/` (os dois no `.gitignore`):
+```
+uv venv .venv --python /usr/bin/python3
+UV_NO_CACHE=1 uv pip install --python .venv/bin/python piper-tts==1.9.0
+mkdir -p voz/modelos/piper
+H=https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/faber/medium
+curl -fL -o voz/modelos/piper/pt_BR-faber-medium.onnx      $H/pt_BR-faber-medium.onnx       # 60 MB
+curl -fL -o voz/modelos/piper/pt_BR-faber-medium.onnx.json $H/pt_BR-faber-medium.onnx.json
+```
+SHA-256 conferidos: `pt_BR-faber-medium.onnx` 75e913eb463db0b6ac7ddf68d3e4c9ac19ace36dc3b710a81039b448352b8ffc,
+`pt_BR-faber-medium.onnx.json` 6b6801319e5a70aa4d75c63343515f55d1cd671ecd1ac511586bc16216812261.
+Fontes: pacote [`piper-tts`](https://pypi.org/project/piper-tts/) no PyPI (traz o `onnxruntime`) e vozes do
+repositório [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices) no Hugging Face.
+
+Opcional, para comparar: o Kokoro (`kokoro-onnx==0.6.1` no PyPI; `kokoro-v1.0.onnx` e `voices-v1.0.bin` das
+[releases do kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0), em
+`voz/modelos/kokoro/`). `voz/falar.py` usa o Kokoro com `"motor": "kokoro"` e `"voz": "pm_alex"`.
+
 A personalidade mora em `identity/ultron.md`.
