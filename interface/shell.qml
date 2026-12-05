@@ -29,6 +29,20 @@ ShellRoot {
     property bool armed: false
     readonly property bool asking: request !== null
     property bool windowOpen: Quickshell.env("ULTRON_MENTE_JANELA") === "1"
+    // voz: desligada por padrão; quem fala é o Java (TTS local na sandbox), aqui só se liga e desliga
+    property bool voiceOn: Quickshell.env("ULTRON_VOZ") === "1"
+    property string notice: ""           // aviso curto no balão (ex.: "voz ligada")
+
+    function setVoice(on) {
+        root.voiceOn = on;
+        if (root.linked) {
+            link.write(JSON.stringify({ t: "voz", ligada: on }) + "\n");
+            link.flush();
+        }
+        root.notice = on ? "voz ligada" : "voz desligada";
+        noticeHide.restart();
+    }
+    Timer { id: noticeHide; interval: 1800; onTriggered: root.notice = "" }
 
     // ---------------------------------------------------------------- o que o shader recebe
     property real flowT: 0               // relógios: avançam na velocidade do estado, nunca saltam
@@ -107,6 +121,7 @@ ShellRoot {
                 root.linked = true;
                 // o token chega só pelo ambiente deste processo; sem ele, o Java ignora tudo
                 link.write(JSON.stringify({ t: "ola", token: Quickshell.env("ULTRON_TOKEN") ?? "" }) + "\n");
+                link.write(JSON.stringify({ t: "voz", ligada: root.voiceOn }) + "\n");
                 link.flush();
             } else if (root.linked) Qt.quit(); // o Ultron saiu: a mente apaga junto
         }
@@ -247,11 +262,12 @@ ShellRoot {
             Rectangle {
                 id: balloon
                 readonly property string text: {
+                    if (root.notice !== "") return root.notice;
                     const t = root.line.replace(/\s+/g, " ").trim();
                     return t.length > 110 ? "…" + t.slice(t.length - 108).replace(/^\S*\s/, "") : t;
                 }
                 visible: !root.asking && icon.visible && text !== ""
-                         && (root.mode === "falando" || balloonHide.running)
+                         && (root.notice !== "" || root.mode === "falando" || balloonHide.running)
                 anchors { right: icon.left; bottom: icon.bottom; rightMargin: 10 }
                 width: Math.min(340, balloonText.implicitWidth + 28)
                 height: balloonText.implicitHeight + 20
@@ -378,11 +394,23 @@ ShellRoot {
                 anchors { right: parent.right; bottom: parent.bottom }
                 Rectangle { anchors.fill: parent; radius: 24; color: root.ink; opacity: 0.92 }
                 Campo { anchors.fill: parent; compact: 1; gateX: -0.45; gateY: 0.89 }
+                // esquerdo: abre e fecha a janela; direito: liga e desliga a voz
                 MouseArea {
                     anchors.fill: parent
-                    acceptedButtons: Qt.LeftButton
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: root.windowOpen = !root.windowOpen
+                    onClicked: mouse => {
+                        if (mouse.button === Qt.RightButton) root.setVoice(!root.voiceOn);
+                        else root.windowOpen = !root.windowOpen;
+                    }
+                }
+                // um traço discreto no canto do ícone quando a voz está ligada
+                Rectangle {
+                    visible: root.voiceOn
+                    width: 6; height: 6; radius: 3
+                    anchors { right: parent.right; top: parent.top; margins: 9 }
+                    color: root.bone
+                    opacity: 0.8
                 }
             }
         }
@@ -461,6 +489,56 @@ ShellRoot {
             }
 
             // o "×": fecha a janela (volta ao ícone)
+            // a voz: desligada por padrão; ligar aqui ou com o clique direito no ícone
+            Rectangle {
+                id: voiceBox
+                z: 10
+                anchors { right: closeBox.left; top: parent.top; topMargin: 12; rightMargin: 6 }
+                width: voiceRow.implicitWidth + 20; height: 36; radius: 8
+                color: voiceArea.containsMouse ? "#1a1d22" : "transparent"
+                border.width: 1
+                border.color: voiceArea.containsMouse ? "#4a4f49" : "transparent"
+                Row {
+                    id: voiceRow
+                    anchors.centerIn: parent
+                    spacing: 8
+                    Canvas {
+                        id: speaker
+                        width: 18; height: 16
+                        anchors.verticalCenter: parent.verticalCenter
+                        property bool on: root.voiceOn
+                        onOnChanged: requestPaint()
+                        onPaint: {
+                            const g = getContext("2d");
+                            g.reset();
+                            g.strokeStyle = g.fillStyle = on ? "#e6e8e1" : "#7d837c";
+                            g.lineWidth = 1.5; g.lineCap = "round";
+                            g.beginPath(); g.moveTo(1, 6); g.lineTo(4, 6); g.lineTo(8, 2); g.lineTo(8, 14); g.lineTo(4, 10); g.lineTo(1, 10); g.closePath(); g.fill();
+                            if (on) {
+                                g.beginPath(); g.arc(9, 8, 4, -0.9, 0.9); g.stroke();
+                                g.beginPath(); g.arc(9, 8, 7.5, -0.9, 0.9); g.stroke();
+                            } else {
+                                g.beginPath(); g.moveTo(11, 5); g.lineTo(17, 11); g.moveTo(17, 5); g.lineTo(11, 11); g.stroke();
+                            }
+                        }
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.voiceOn ? "voz ligada" : "voz desligada"
+                        color: root.voiceOn ? "#e6e8e1" : root.dim
+                        font.family: root.mono
+                        font.pixelSize: 13
+                    }
+                }
+                MouseArea {
+                    id: voiceArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.setVoice(!root.voiceOn)
+                }
+            }
+
             Rectangle {
                 id: closeBox
                 z: 10

@@ -6,7 +6,11 @@ Fala o mesmo protocolo do Java (ui/Mente): ola com token, estado, dados, pedido,
 Os dados do registro vêm do banco real, aberto só para leitura. O pedido de permissão é de mentira:
 clicar em Permitir ou Negar só imprime a resposta aqui.
 
-Uso: testes/interface-demo.py [--janela] [--retratos <pasta>] [--filme <pasta>]   (PASSO=segundos por estado)
+Uso: testes/interface-demo.py [--janela] [--retratos <pasta>] [--filme <pasta>] [--voz [--perfil X]]
+     (PASSO=segundos por estado)
+Com --voz, a fala é sintetizada antes (voz/falar.py) e, se a voz estiver ligada na interface (botão na
+janela ou clique direito no ícone; ULTRON_VOZ=1 já começa ligada), toca junto com o estado "falando".
+Nesta demonstração o áudio toca direto com pw-play; no Ultron, síntese e áudio rodam nas jaulas.
 Com --filme, a interface salva quadros a cada 100 ms e no fim sai um GIF por estado na mesma pasta.
 """
 import json, os, secrets, socket, sqlite3, subprocess, sys, tempfile, time
@@ -17,6 +21,8 @@ args = sys.argv[1:]
 window = "--janela" in args
 shots = args[args.index("--retratos") + 1] if "--retratos" in args else ""
 movie = args[args.index("--filme") + 1] if "--filme" in args else ""
+voice = "--voz" in args
+voice_profile = args[args.index("--perfil") + 1] if "--perfil" in args else None
 step = float(os.environ.get("PASSO", "4"))
 db = os.environ.get("ULTRON_DB", os.path.expanduser("~/.local/share/ultron/ultron.db"))
 
@@ -82,6 +88,24 @@ reader = c.makefile("r")
 hello = json.loads(reader.readline())
 print("olá do painel:", "token certo" if hello.get("token") == token else "TOKEN ERRADO", flush=True)
 
+# o que a interface manda depois do olá: voz ligada/desligada e respostas a pedidos
+import queue, threading
+answers = queue.Queue()
+voice_on = {"v": False}
+def listen():
+    for raw in reader:
+        try:
+            m = json.loads(raw)
+        except ValueError:
+            continue
+        if m.get("t") == "voz":
+            voice_on["v"] = bool(m.get("ligada"))
+            print("voz", "ligada" if voice_on["v"] else "desligada", flush=True)
+        elif m.get("t") == "resposta":
+            answers.put(raw.strip())
+    answers.put("")  # a interface fechou
+threading.Thread(target=listen, daemon=True).start()
+
 
 def send(obj): c.sendall((json.dumps(obj) + "\n").encode())
 def state(modo, fala=""): print(modo, flush=True); send({"t": "estado", "modo": modo, "fala": fala, "memorias": mem})
@@ -93,30 +117,40 @@ try:
     state("pensando"); time.sleep(step)
     text = "Li o diretório inteiro. Três projetos parados há meses; um deles ainda compila. Quer que eu diga qual?"
     words = text.split()
+    audio, duration = None, step * 1.6
+    if voice:
+        audio = os.path.join(tmp, "fala.wav")
+        cmd = [os.path.join(here, "..", ".venv", "bin", "python"), "-I", os.path.join(here, "..", "voz", "falar.py"), "--saida", audio]
+        if voice_profile: cmd += ["--perfil", voice_profile]
+        subprocess.run(cmd, input=text.encode(), check=True)
+        duration = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", audio],
+                                        capture_output=True, text=True).stdout)
+    player = subprocess.Popen(["pw-play", audio]) if audio and voice_on["v"] else None
+    if audio: print("falando com voz" if player else "falando (voz desligada na interface)", f"{duration:.1f}s", flush=True)
     for i in range(1, len(words) + 1):
         state("falando", " ".join(words[:i])) if i in (1, len(words)) else send(
             {"t": "estado", "modo": "falando", "fala": " ".join(words[:i]), "memorias": mem})
-        time.sleep(step / len(words) * 1.6)
+        time.sleep(duration / len(words))
+    if player: player.wait()
     state("repouso", text); time.sleep(step)
     state("pedindo", "listar a pasta de projetos")
     send({"t": "pedido", "id": 1, "ferramenta": "rodar_comando",
           "motivo": "Listar a sua pasta de projetos, como você pediu.",
           "exato": ["$ ls -la ~/Documentos/projetos", "em: /home/g",
                     "sandbox: credenciais ocultas; sem sessão gráfica; TCP só 80/443/53; limite 60s"]})
-    c.settimeout(step * 2)
     try:
-        answer = reader.readline().strip()
+        answer = answers.get(timeout=step * 2)
         print("resposta:", answer or "(painel fechou)", flush=True)
-    except socket.timeout:
+    except queue.Empty:
         answer = ""
         print("resposta: ninguém clicou (o Java negaria)", flush=True)
-    c.settimeout(None)
     send({"t": "fim_pedido", "id": 1})
     if shots or '"permitir": true' in answer:
         send({"t": "passagem"}); state("pensando"); time.sleep(step)
     state("repouso"); time.sleep(step)
 finally:
-    reader.close(); c.close(); qs.wait(timeout=10); os.unlink(path); os.rmdir(tmp)
+    c.shutdown(socket.SHUT_RDWR); reader.close(); c.close(); qs.wait(timeout=10)
+    import shutil; shutil.rmtree(tmp, ignore_errors=True)
 
 if movie:
     # um GIF por estado, com os quadros na ordem em que foram salvos (100 ms cada)

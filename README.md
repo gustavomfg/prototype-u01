@@ -134,6 +134,11 @@ pausas do perfil e aplica tom, graves, brilho, ressonância metálica (pente cur
 limitador. **Todos os valores ficam em `voz/voz.json`** (perfis A, B e C; `"perfil"` escolhe o que vale).
 `testes/voz-amostras.py <pasta> ["frase"] [--tocar]` gera um WAV de cada perfil para comparar.
 
+**Silenciar:** a voz começa desligada. Liga e desliga no botão "voz" da janela ou com o clique direito no ícone
+(um ponto no canto do ícone indica voz ligada); a interface avisa o Java com `{"t":"voz","ligada":…}`. Na
+demonstração, `testes/interface-demo.py --voz [--perfil X]` sintetiza a fala antes e, com a voz ligada, toca o
+áudio junto com o estado "falando" (o texto aparece no ritmo da fala e o estado só termina com o áudio).
+
 A síntese roda na jaula de comandos (sem sessão, TCP só 80/443/53, projeto só leitura) e o áudio toca na jaula de
 aplicativos, que só libera o `pulse`; as regras de segurança são as mesmas.
 
