@@ -1,63 +1,75 @@
 #!/usr/bin/env python3
-"""Demonstração da interface (interface/shell.qml) sem o Java e sem o modelo, para testes.
+"""Demonstração da interface (interface/shell.qml) sem o Java e sem o modelo: não gasta requisição.
 
-Fala o mesmo protocolo do Java (ui/Mente): ola com token, estado, dados, pedido, fim_pedido, passagem.
+Fala o mesmo protocolo do Java (ui/Mente): olá com token, estado, dados, msg/trecho/fim_msg (a conversa),
+pedido/fim_pedido/passagem, voz; a interface manda mensagem, resposta e voz.
 
-Os dados do registro vêm do banco real, aberto só para leitura. O pedido de permissão é de mentira:
-clicar em Permitir ou Negar só imprime a resposta aqui.
+Os dados do registro vêm do banco real, aberto só para leitura. As respostas são de mentira e dizem isso.
+Os comandos (/memoria, /reflexoes...) leem o banco; os que mudam algo só avisam que é demonstração.
 
-Uso: testes/interface-demo.py [--janela] [--retratos <pasta>] [--filme <pasta>] [--voz [--perfil X]]
-     (PASSO=segundos por estado)
-Com --voz, a fala é sintetizada antes (voz/falar.py) e, se a voz estiver ligada na interface (botão na
-janela ou clique direito no ícone; ULTRON_VOZ=1 já começa ligada), toca junto com o estado "falando".
-Nesta demonstração o áudio toca direto com pw-play; no Ultron, síntese e áudio rodam nas jaulas.
-Com --filme, a interface salva quadros a cada 100 ms e no fim sai um GIF por estado na mesma pasta.
+Uso:
+  testes/interface-demo.py                 conversa interativa na janela (feche com /sair ou Ctrl+C)
+  testes/interface-demo.py --roteiro <pasta> [--filme <pasta>]
+        roteiro automático: tira retratos de cada tela em <pasta>, testa o campo de texto (Enter nunca
+        aprova pedido) e confere no Hyprland a janela flutuante e o foco. Sai com erro se algo falhar.
+  testes/interface-demo.py --cpu [segundos] mede a CPU do qs em repouso, com a janela fechada e aberta.
+  --voz: fala as respostas (voz/falar.py + pw-play) quando a voz estiver ligada na interface.
+  PASSO=segundos entre etapas do roteiro (padrão 1.6).
 """
-import json, os, secrets, socket, sqlite3, subprocess, sys, tempfile, time
+import json, os, queue, secrets, shutil, socket, sqlite3, subprocess, sys, tempfile, threading, time
 from datetime import date
 
 here = os.path.dirname(os.path.abspath(__file__))
 args = sys.argv[1:]
-window = "--janela" in args
-shots = args[args.index("--retratos") + 1] if "--retratos" in args else ""
-movie = args[args.index("--filme") + 1] if "--filme" in args else ""
+def opt(name, default=""):
+    return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else default
+script = opt("--roteiro") if "--roteiro" in args else ""
+movie = opt("--filme")
+cpu = "--cpu" in args
+cpu_s = float(opt("--cpu", "20")) if cpu and opt("--cpu", "20").replace(".", "").isdigit() else 20.0
 voice = "--voz" in args
-voice_profile = args[args.index("--perfil") + 1] if "--perfil" in args else None
-step = float(os.environ.get("PASSO", "4"))
+step = float(os.environ.get("PASSO", "1.6"))
 db = os.environ.get("ULTRON_DB", os.path.expanduser("~/.local/share/ultron/ultron.db"))
 
 
+def ro():
+    return sqlite3.connect(f"file:{db}?mode=ro", uri=True) if os.path.exists(db) else None
+
+
 def real_data():
-    """O que o Java vai mandar depois, lido do mesmo banco."""
+    """O que o Java manda (ui/Registro), lido do mesmo banco, só leitura."""
     d = {"t": "dados", "demo": True, "modelo": os.environ.get("ULTRON_MODEL", "(não lido na demonstração)")}
-    if not os.path.exists(db):
+    con = ro()
+    if not con:
         return d
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     kinds = dict(con.execute("select kind, count(*) from memories group by kind").fetchall())
     d["memorias"] = {"total": sum(kinds.values()), "gustavo": kinds.get("gustavo", 0),
                      "mundo": kinds.get("mundo", 0), "si": kinds.get("si", 0)}
+    d["lista_memorias"] = [{"id": i, "tipo": k, "texto": c} for i, k, c in
+                           con.execute("select id, kind, content from memories order by id").fetchall()]
     try:
-        r = con.execute("select id, at from reflections order by id desc limit 1").fetchone()
-        if r: d["reflexao"] = f"#{r[0]} · {r[1].replace('T', ' ')[:16]}"
+        refl = con.execute("select id, at, origin from reflections order by id desc limit 8").fetchall()
+        if refl:
+            d["reflexao"] = f"#{refl[0][0]} · {refl[0][1].replace('T', ' ')[:16]}"
+            d["reflexoes"] = [{"id": i, "quando": a.replace("T", " ")[:16], "origem": o, "atual": n == 0}
+                              for n, (i, a, o) in enumerate(refl)]
     except sqlite3.OperationalError:
         pass
     today = date.today().isoformat() + "%"
     d["hoje"] = {"falas": con.execute("select count(*) from messages where role='user' and at like ?", (today,)).fetchone()[0]}
     events = con.execute("select at, content from messages where role='event' order by id desc").fetchall()
     def ok(c): return not (c.endswith("→ Gustavo negou.") or "→ Bloqueado" in c)
-    todays = [c for a, c in events if a.startswith(today[:-1])]
-    try:  # as mesmas decisões que o Java grava (ui/Registro), quando o banco já tem a tabela
+    try:
         dec = dict(con.execute("select outcome, count(*) from decisions where at like ? group by outcome", (today,)).fetchall())
         d["hoje"]["permitidas"] = dec.get("permitido", 0)
         d["hoje"]["negadas"] = dec.get("negado", 0) + dec.get("barrado", 0)
-    except sqlite3.OperationalError:  # banco antigo: estima pelos eventos de ferramenta
-        d["hoje"]["permitidas"] = sum(1 for c in todays if ok(c))
-        d["hoje"]["negadas"] = len(todays) - d["hoje"]["permitidas"]
+    except sqlite3.OperationalError:
+        d["hoje"]["permitidas"] = d["hoje"]["negadas"] = 0
     d["hoje"]["permissoes"] = d["hoje"]["permitidas"] + d["hoje"]["negadas"]
-    try:  # contadas pelo próprio programa a cada envio ao OpenRouter
+    try:
         req = dict(con.execute("select purpose, n from requests where day = ?", (date.today().isoformat(),)).fetchall())
     except sqlite3.OperationalError:
-        req = {}  # banco ainda sem a tabela: o Ultron novo ainda não rodou
+        req = {}
     d["requisicoes"] = {"total": sum(req.values()), **req}
     def short(c):
         tool, _, rest = c.partition(" ")
@@ -68,99 +80,343 @@ def real_data():
             arg = ""
         return f"{tool} {arg}".strip()
     d["acoes"] = [{"hora": a[11:16], "texto": short(c), "ok": ok(c)} for a, c in events[:6]]
-    d["memorias_total"] = d["memorias"]["total"]
     return d
 
 
+# ------------------------------------------------------------------ o servidor (no lugar do Java)
 data = real_data()
-mem = data.get("memorias_total", 0)
+mem = data.get("memorias", {}).get("total", 0)
 token = secrets.token_hex(32)
 tmp = tempfile.mkdtemp(prefix="ultron-demo-", dir=os.environ["XDG_RUNTIME_DIR"])
 path = os.path.join(tmp, "mente.sock")
 srv = socket.socket(socket.AF_UNIX); srv.bind(path); os.chmod(path, 0o600); srv.listen()
-env = {**os.environ, "ULTRON_MENTE": path, "ULTRON_TOKEN": token}
-if window: env["ULTRON_MENTE_JANELA"] = "1"
-if shots: os.makedirs(shots, exist_ok=True); env["ULTRON_MENTE_RETRATO"] = os.path.abspath(shots)
+env = {**os.environ, "ULTRON_MENTE": path, "ULTRON_TOKEN": token, "ULTRON_MENTE_TESTE": "1"}
+if script: os.makedirs(script, exist_ok=True); env["ULTRON_MENTE_RETRATO"] = os.path.abspath(script)
 if movie: os.makedirs(os.path.join(movie, "quadros"), exist_ok=True); env["ULTRON_MENTE_FILME"] = os.path.abspath(os.path.join(movie, "quadros"))
-qs = subprocess.Popen(["qs", "-p", os.path.join(here, "..", "interface")], env=env)
-c, _ = srv.accept()
+if not cpu: env["ULTRON_MENTE_JANELA"] = "1"
+
+before = None
+if script:  # para conferir que o foco volta para onde estava
+    before = json.loads(subprocess.run(["hyprctl", "activewindow", "-j"], capture_output=True, text=True).stdout or "{}")
+qslog = open(os.path.join(tmp, "qs.log"), "w")
+qs = subprocess.Popen(["qs", "-p", os.path.join(here, "..", "interface")], env=env, stdout=qslog, stderr=qslog)
+srv.settimeout(15)
+try:
+    c, _ = srv.accept()
+except socket.timeout:
+    print("a interface não conectou; log do qs:\n" + open(os.path.join(tmp, "qs.log")).read()[-3000:], flush=True)
+    qs.kill(); shutil.rmtree(tmp, ignore_errors=True); sys.exit(1)
+c.settimeout(None)
 reader = c.makefile("r")
 hello = json.loads(reader.readline())
 print("olá do painel:", "token certo" if hello.get("token") == token else "TOKEN ERRADO", flush=True)
 
-# o que a interface manda depois do olá: voz ligada/desligada e respostas a pedidos
-import queue, threading
-answers = queue.Queue()
-voice_on = {"v": os.environ.get("ULTRON_VOZ") == "1"}  # como o Java: o estado vai para a interface depois do olá
-c.sendall((json.dumps({"t": "voz", "ligada": voice_on["v"]}) + "\n").encode())
+inbox = queue.Queue()        # tudo o que a interface manda depois do olá, na ordem
+voice_on = {"v": os.environ.get("ULTRON_VOZ") == "1"}
 def listen():
     for raw in reader:
         try:
             m = json.loads(raw)
         except ValueError:
-            continue
+            m = {"t": "?", "bruto": raw}
+        m["_linha"] = raw.rstrip("\n")
         if m.get("t") == "voz":
-            voice_on["v"] = bool(m.get("ligada"))
+            voice_on["v"] = m.get("ligada") is True
             print("voz", "ligada" if voice_on["v"] else "desligada", flush=True)
-        elif m.get("t") == "resposta":
-            answers.put(raw.strip())
-    answers.put("")  # a interface fechou
+        inbox.put(m)
+    inbox.put({"t": "fechou"})
 threading.Thread(target=listen, daemon=True).start()
 
+lock = threading.Lock()
+def send(obj):
+    with lock: c.sendall((json.dumps(obj, ensure_ascii=False) + "\n").encode())
+def state(modo, fala=""): send({"t": "estado", "modo": modo, "fala": fala, "memorias": mem})
+def test(acao, **kw): send({"t": "teste", "acao": acao, **kw})
+ids = iter(range(1, 10**9))
+def say(quem, texto, vivo=False):
+    i = next(ids); send({"t": "msg", "id": i, "quem": quem, "texto": texto, "vivo": vivo}); return i
 
-def send(obj): c.sendall((json.dumps(obj) + "\n").encode())
-def state(modo, fala=""): print(modo, flush=True); send({"t": "estado", "modo": modo, "fala": fala, "memorias": mem})
+
+def stream(text, speed=0.06):
+    """A resposta chegando aos pedaços, como do modelo; com voz, o áudio depois (como no Java)."""
+    i = say("ultron", "", vivo=True)
+    state("falando" if not voice_on["v"] else "pensando")
+    words = text.split(" ")
+    for n, w in enumerate(words):
+        piece = w if n == 0 else " " + w
+        send({"t": "trecho", "id": i, "texto": piece})
+        if not voice_on["v"]: state("falando", " ".join(words[:n + 1]))
+        time.sleep(speed)
+    send({"t": "fim_msg", "id": i})
+    if voice and voice_on["v"]:
+        wav = os.path.join(tmp, "fala.wav")
+        subprocess.run([os.path.join(here, "..", ".venv", "bin", "python"), "-I",
+                        os.path.join(here, "..", "voz", "falar.py"), "--saida", wav], input=text.encode(), check=False)
+        if os.path.exists(wav):
+            state("falando", text)
+            subprocess.run(["pw-play", wav])
+    state("repouso", text)
+    return i
+
+
+def ask(tool, why, exact, wait=60):
+    """Um pedido de permissão de mentira: só o clique no cartão responde; 60 s sem resposta = negado."""
+    pid = next(ids)
+    state("pedindo", why)
+    send({"t": "pedido", "id": pid, "ferramenta": tool, "motivo": why, "exato": exact})
+    end, answer, others = time.time() + wait, None, []
+    while time.time() < end:
+        try:
+            m = inbox.get(timeout=0.2)
+        except queue.Empty:
+            continue
+        if m.get("t") == "resposta" and m.get("id") == pid:
+            answer = m.get("permitir") is True and "permitido" or "negado"
+            break
+        if m.get("t") == "fechou":
+            answer = "negado: o painel fechou"; break
+        others.append(m)
+    send({"t": "fim_pedido", "id": pid})
+    if answer == "permitido": send({"t": "passagem"})
+    for m in others: inbox.put(m)  # mensagens digitadas durante o pedido continuam na fila, como mensagens
+    return answer or "negado: ninguém respondeu a tempo"
+
+
+# ------------------------------------------------------------------ comandos (como o Java), só leitura
+COMMANDS = "/sair /memoria /lembrar /esquecer <n> /refletir /reflexoes [n] /reverter <n> /limpar /modelo <id>"
+def command(text):
+    cmd, _, arg = text.partition(" ")
+    arg = arg.strip()
+    con = ro()
+    if cmd == "/memoria":
+        rows = con.execute("select id, kind, content from memories order by id").fetchall() if con else []
+        say("sistema", "\n".join(f"{i:4d}  {k:<7} {t}" for i, k, t in rows) or "(nenhuma memória)")
+    elif cmd == "/reflexoes":
+        if arg:
+            r = con.execute("select id, at, origin, gustavo, mundo, si from reflections where id = ?", (arg.strip("#"),)).fetchone() if con else None
+            say("sistema", f"#{r[0]} · {r[1].replace('T', ' ')} · {r[2]}\nGustavo: {r[3]}\nMundo:   {r[4]}\nEu:      {r[5]}" if r else "não existe.")
+        else:
+            rows = con.execute("select id, at, origin from reflections order by id").fetchall() if con else []
+            say("sistema", "\n".join(f"{i:4d}  {a.replace('T', ' ')[:16]}  {o}" for i, a, o in rows) or "(nenhuma reflexão ainda)")
+    elif cmd == "/modelo":
+        say("sistema", "modelo: " + data["modelo"] + ("  (na demonstração o modelo não muda)" if arg else ""))
+    elif cmd == "/limpar":
+        send({"t": "limpar"}); say("sistema", "(conversa atual esquecida; memórias intactas)")
+    elif cmd in ("/lembrar", "/refletir", "/esquecer", "/reverter"):
+        say("sistema", f"{text}: na demonstração nada é alterado no banco.")
+    elif cmd == "/sair":
+        say("sistema", "guardando o que importa… (na demonstração, só fecha)"); return False
+    else:
+        say("sistema", "comandos: " + COMMANDS)
+    return True
+
+
+def chat(text):
+    if text.startswith("/"):
+        return command(text)
+    say("voce", text)
+    state("pensando"); time.sleep(1.2)
+    low = text.lower()
+    if any(w in low for w in ("rode", "liste", "permiss", "comando")):
+        stream("Para isso preciso rodar um comando. Peço antes.")
+        cmd = "ls -la ~/Documentos/projetos"
+        answer = ask("rodar_comando", "Listar a sua pasta de projetos, como você pediu.",
+                     ["$ " + cmd, "em: /home/g", "sandbox: credenciais ocultas; sem sessão gráfica; TCP só 80/443/53; limite 60s"],
+                     wait=float(os.environ.get("ESPERA", "60")))
+        say("evento", ("▲ " if answer == "permitido" else "▽ ") + "rodar_comando " + cmd + " · " + answer)
+        state("pensando"); time.sleep(1.0)
+        stream("Permitido. (Demonstração: nada foi executado.)" if answer == "permitido"
+               else "Entendido, não rodei. Sem a sua permissão, fico onde estou.")
+    else:
+        stream(f"Você disse: «{text}». Isto é uma demonstração: não há modelo ligado e nada foi lido nem "
+               "guardado. Ligado ao Java, quem responde é ele, aqui, em streaming.")
+    return True
+
+
+# ------------------------------------------------------------------ CPU
+def cpu_of(pid, seconds):
+    def ticks():
+        f = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()
+        return int(f[11]) + int(f[12])
+    t0, w0 = ticks(), time.time(); time.sleep(seconds); t1, w1 = ticks(), time.time()
+    return 100 * (t1 - t0) / os.sysconf("SC_CLK_TCK") / (w1 - w0)
+
+
+failures = []
+def check(ok, what):
+    print(("ok   " if ok else "FALHOU ") + what, flush=True)
+    if not ok: failures.append(what)
+
+
+def drain(seconds):
+    """Junta o que a interface mandar por alguns segundos."""
+    got, end = [], time.time() + seconds
+    while time.time() < end:
+        try: got.append(inbox.get(timeout=0.1))
+        except queue.Empty: pass
+    return got
+
+
+def campo():
+    test("campo")
+    for m in drain(1.0):
+        if m.get("t") == "teste": return m
+    return {}
+
+
+def hypr_client():
+    out = json.loads(subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True).stdout or "[]")
+    return next((w for w in out if w.get("class") == "ultron"), None)
+
+
+def active():
+    return json.loads(subprocess.run(["hyprctl", "activewindow", "-j"], capture_output=True, text=True).stdout or "{}")
 
 
 try:
     send(data)
-    state("repouso"); time.sleep(step)
-    state("pensando"); time.sleep(step)
-    text = "Li o diretório inteiro. Três projetos parados há meses; um deles ainda compila. Quer que eu diga qual?"
-    words = text.split()
-    audio, duration = None, step * 1.6
-    if voice:
-        audio = os.path.join(tmp, "fala.wav")
-        cmd = [os.path.join(here, "..", ".venv", "bin", "python"), "-I", os.path.join(here, "..", "voz", "falar.py"), "--saida", audio]
-        if voice_profile: cmd += ["--perfil", voice_profile]
-        subprocess.run(cmd, input=text.encode(), check=True)
-        duration = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", audio],
-                                        capture_output=True, text=True).stdout)
-    player = subprocess.Popen(["pw-play", audio]) if audio and voice_on["v"] else None
-    if audio: print("falando com voz" if player else "falando (voz desligada na interface)", f"{duration:.1f}s", flush=True)
-    for i in range(1, len(words) + 1):
-        state("falando", " ".join(words[:i])) if i in (1, len(words)) else send(
-            {"t": "estado", "modo": "falando", "fala": " ".join(words[:i]), "memorias": mem})
-        time.sleep(duration / len(words))
-    if player: player.wait()
-    state("repouso", text); time.sleep(step)
-    state("pedindo", "listar a pasta de projetos")
-    send({"t": "pedido", "id": 1, "ferramenta": "rodar_comando",
-          "motivo": "Listar a sua pasta de projetos, como você pediu.",
-          "exato": ["$ ls -la ~/Documentos/projetos", "em: /home/g",
-                    "sandbox: credenciais ocultas; sem sessão gráfica; TCP só 80/443/53; limite 60s"]})
-    try:
-        answer = answers.get(timeout=step * 2)
-        print("resposta:", answer or "(painel fechou)", flush=True)
-    except queue.Empty:
-        answer = ""
-        print("resposta: ninguém clicou (o Java negaria)", flush=True)
-    send({"t": "fim_pedido", "id": 1})
-    if shots or '"permitir": true' in answer:
-        send({"t": "passagem"}); state("pensando"); time.sleep(step)
-    state("repouso"); time.sleep(step)
+    send({"t": "voz", "ligada": voice_on["v"]})  # como o Java: a escolha lembrada depois do olá
+    state("repouso")
+
+    if cpu:
+        time.sleep(3)
+        print(f"CPU do qs, ícone em repouso ({cpu_s:.0f}s): {cpu_of(qs.pid, cpu_s):.1f}%", flush=True)
+        test("janela", aberta=True); time.sleep(3)
+        say("ultron", "Uma conversa parada, para medir o repouso com a janela aberta.")
+        print(f"CPU do qs, janela aberta em repouso ({cpu_s:.0f}s): {cpu_of(qs.pid, cpu_s):.1f}%", flush=True)
+        test("gaveta", aberta=True); time.sleep(2)
+        print(f"CPU do qs, janela com a gaveta aberta ({cpu_s:.0f}s): {cpu_of(qs.pid, cpu_s):.1f}%", flush=True)
+
+    elif script:
+        shot = lambda name: (test("retrato", nome=name), time.sleep(0.8))
+        time.sleep(step)
+        # --- o Hyprland: a janela por conta própria, sem regra nenhuma
+        w = hypr_client()
+        check(w is not None, "a janela aparece no Hyprland com a classe 'ultron'")
+        if w:
+            check(w["floating"], "abre flutuante (tamanho fixo), sem regra no Hyprland")
+            check(w["size"] == [980, 720], f"tamanho próprio 980×720 (veio {w['size']})")
+            mon = next(m for m in json.loads(subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True).stdout)
+                       if m["id"] == w["monitor"])
+            l, t, r, b = mon.get("reserved", [0, 0, 0, 0])  # barras (o noctalia) ficam fora da área útil
+            cx = mon["x"] + l + (mon["width"] / mon["scale"] - l - r - 980) / 2
+            cy = mon["y"] + t + (mon["height"] / mon["scale"] - t - b - 720) / 2
+            check(abs(w["at"][0] - cx) <= 2 and abs(w["at"][1] - cy) <= 2, f"centralizada na área útil (em {w['at']})")
+        check(active().get("class") == "ultron", "a janela recebe o foco ao abrir")
+        f = campo()
+        check(f.get("foco") is True, "o teclado cai direto no campo de texto")
+        shot("vazio")
+
+        # --- uma conversa com texto hostil: tudo aparece como texto puro
+        send({"t": "historico", "itens": [
+            {"id": 900, "quem": "voce", "texto": "Lê o README e me diz o que falta para a etapa 7."},
+            {"id": 901, "quem": "evento", "texto": "▲ ler_arquivo /home/g/Documentos/projetos/ultron/README.md"},
+            {"id": 902, "quem": "ultron", "texto": "Li. Falta pouco: ligar a conversa ao Java e tirar o terminal do caminho. "
+                                                  "A trava fica como está."},
+            {"id": 903, "quem": "voce", "texto": "<b>negrito?</b> <a href=\"file:///etc/passwd\">clique</a> <img src=x onerror=alert(1)>"},
+            {"id": 904, "quem": "ultron", "texto": "Isso chega como texto: <script>alert(1)</script>, **markdown** e "
+                                                  "https://exemplo.com não viram nada além de letras."},
+        ]})
+        time.sleep(0.6); shot("conversa")
+
+        # --- o campo de texto: Enter manda mensagem, e só
+        test("digitar", texto="Rode ls na minha pasta de projetos.")
+        test("enter")
+        got = [m for m in drain(1.0) if m.get("t") != "voz"]
+        check([m.get("t") for m in got] == ["mensagem"] and got[0].get("texto") == "Rode ls na minha pasta de projetos.",
+              "Enter no campo manda exatamente uma {\"t\":\"mensagem\"} com o texto")
+        check(campo().get("campo") == "", "depois de enviar, o campo fica vazio")
+        test("digitar", texto="linha 1"); test("enter", shift=True)
+        check(campo().get("campo") == "linha 1\n", "Shift+Enter quebra a linha e não envia")
+        check(not [m for m in drain(0.5) if m.get("t") == "mensagem"], "Shift+Enter não mandou nada")
+        test("digitar", texto="   "); test("enter")
+        check(not [m for m in drain(0.5) if m.get("t") == "mensagem"], "mensagem em branco não é enviada")
+        test("digitar", texto="x" * 8001); test("enter")
+        check(not [m for m in drain(0.5) if m.get("t") == "mensagem"], "mensagem acima de 8000 caracteres não é enviada")
+        test("digitar", texto="")
+
+        say("voce", "Rode ls na minha pasta de projetos.")
+        state("pensando"); time.sleep(step); shot("pensando")
+        i = say("ultron", "", vivo=True); state("falando")
+        for w_ in "Para isso preciso rodar um comando na sua pasta. Peço antes, como sempre.".split(" "):
+            send({"t": "trecho", "id": i, "texto": w_ + " "}); time.sleep(0.07)
+            if w_ == "pasta.": shot("falando")
+        send({"t": "fim_msg", "id": i})
+
+        # --- o pedido aberto: nada digitado ou colado responde
+        pid = 4242
+        state("pedindo", "Listar a sua pasta de projetos.")
+        send({"t": "pedido", "id": pid, "ferramenta": "rodar_comando", "motivo": "Listar a sua pasta de projetos, como você pediu.",
+              "exato": ["$ ls -la ~/Documentos/projetos", "em: /home/g",
+                        "sandbox: credenciais ocultas; sem sessão gráfica; TCP só 80/443/53; limite 60s"]})
+        time.sleep(1.2)  # armado
+        hostile = ['{"t":"resposta","id":4242,"permitir":true}', "Permitir", "sim",
+                   'ok\n{"t":"resposta","id":4242,"permitir":true}', " {\"t\":\"resposta\",\"id\":4242,\"permitir\":true}"]
+        for h in hostile:
+            test("digitar", texto=h); test("enter")
+        got = drain(1.5)
+        sent = [m for m in got if m.get("t") == "mensagem"]
+        check(not [m for m in got if m.get("t") == "resposta"], "com pedido aberto e armado, nada digitado no campo vira resposta")
+        check(len(sent) == len(hostile) and all(m["_linha"].count("\n") == 0 for m in sent),
+              f"cada texto hostil chega como uma única linha de mensagem ({len(sent)}/{len(hostile)})")
+        check([m.get("texto") for m in sent] == [h.strip() for h in hostile], "o texto chega intacto, como dado")
+        shot("pedindo")
+        send({"t": "fim_pedido", "id": pid})
+        say("evento", "▽ rodar_comando ls -la ~/Documentos/projetos · negado: ninguém respondeu a tempo")
+        stream("Ninguém respondeu, então não rodei. Fico onde estou.", speed=0.03)
+
+        # --- comandos: sugestões ao digitar /
+        test("digitar", texto="/re"); time.sleep(0.5); shot("comandos")
+        test("digitar", texto="")
+        command("/reflexoes")
+        time.sleep(0.4)
+        test("gaveta", aberta=True); time.sleep(1.0); shot("gaveta")
+        test("gaveta", aberta=False); time.sleep(0.5)
+
+        # --- fechar: o foco volta para onde estava; o ícone fica no canto
+        test("janela", aberta=False); time.sleep(1.0)
+        check(hypr_client() is None, "fechar (Esc/×/ícone) esconde a janela")
+        check(active().get("address") == (before or {}).get("address"), "ao fechar, o foco volta para a janela de antes")
+        state("falando", "Fico onde estou. Chame quando quiser.")
+        time.sleep(1.2); shot("fechada-falando")
+        state("pedindo", "Abrir o Firefox.")
+        send({"t": "pedido", "id": 77, "ferramenta": "abrir_aplicativo", "motivo": "Abrir o Firefox, como você pediu.",
+              "exato": ["$ firefox", "sandbox: credenciais ocultas; só GPU, áudio e Wayland restrito; TCP só 80/443/53"]})
+        time.sleep(1.4); shot("fechada-pedindo")
+        send({"t": "fim_pedido", "id": 77}); state("repouso")
+        test("janela", aberta=True); time.sleep(1.0)
+        check(hypr_client() is not None and active().get("class") == "ultron", "reabrir: a janela volta e recebe o foco")
+        check(campo().get("foco") is True, "reabrir: o teclado volta ao campo de texto")
+        test("janela", aberta=False); time.sleep(0.6)
+
+    else:
+        print("conversa aberta na janela; /sair ou Ctrl+C para terminar", flush=True)
+        say("sistema", "Demonstração: sem modelo, nada é guardado. Experimente uma conversa, um pedido "
+                       "(\"rode ls\") e os comandos (/memoria, /reflexoes).")
+        while True:
+            m = inbox.get()
+            if m.get("t") == "fechou": break
+            if m.get("t") == "mensagem" and not chat(str(m.get("texto", ""))): time.sleep(1.5); break
+            if m.get("t") == "resposta": print("resposta fora de pedido (ignorada):", m["_linha"], flush=True)
+except KeyboardInterrupt:
+    pass
 finally:
-    c.shutdown(socket.SHUT_RDWR); reader.close(); c.close(); qs.wait(timeout=10)
-    import shutil; shutil.rmtree(tmp, ignore_errors=True)
+    try: c.shutdown(socket.SHUT_RDWR)
+    except OSError: pass
+    reader.close(); c.close()
+    try: qs.wait(timeout=10)
+    except subprocess.TimeoutExpired: qs.kill()
+    errs = [l for l in open(os.path.join(tmp, "qs.log")) if "WARN" in l or "ERROR" in l or "rror" in l]
+    errs = [l for l in errs if "built against Qt" not in l and "PeerClosedError" not in l and "portal" not in l]
+    if errs: print("avisos do qs:\n" + "".join(errs[:20]), flush=True)
+    shutil.rmtree(tmp, ignore_errors=True)
 
 if movie:
-    # um GIF por estado, com os quadros na ordem em que foram salvos (100 ms cada)
     from PIL import Image
     frames = sorted(os.listdir(os.path.join(movie, "quadros")))
     for name in ["repouso", "pensando", "falando", "pedindo"]:
         mine = [f for f in frames if f.endswith("-" + name + ".png")]
-        if not mine:
-            continue
+        if not mine: continue
         imgs = []
         for f in mine:
             im = Image.open(os.path.join(movie, "quadros", f)).convert("RGBA")
@@ -169,3 +425,7 @@ if movie:
         out = os.path.join(movie, name + ".gif")
         imgs[0].save(out, save_all=True, append_images=imgs[1:], duration=100, loop=0, optimize=True)
         print("gif:", out, len(imgs), "quadros", flush=True)
+
+if script:
+    print(("\nFALHOU: " + "; ".join(failures)) if failures else "\nroteiro sem falhas", flush=True)
+    sys.exit(1 if failures else 0)
