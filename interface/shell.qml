@@ -1,17 +1,15 @@
 //@ pragma AppId ultron
-// Ultron · A Contenção
+// Ultron · a Marota
 //
-// Um campo denso de fibras neurais em relevo, com sinais correndo e nós de decisão, preso dentro de
-// um lacre. O fluxo pressiona a parede; pensando, a pressão e o brilho sobem. Ao pedir permissão,
-// tudo converge para um ponto da parede, que abre em âmbar; só no "Permitir" um feixe atravessa.
+// A Marota (Mascote.qml): uma carinha de grafite com olhos, sobrancelha e boca em âmbar. O app só passa as
+// entradas (estado, reação a um pedido, nível da voz); as transições, a piscada e a respiração são dela.
 //
 // Dois modos:
-// - o ícone (72×72, no canto, camada Top, sem teclado), com balão curto quando a janela está fechada;
+// - o ícone (a Marota, 88×88, no canto, camada Top, sem teclado), com balão curto quando a janela está fechada;
 // - a janela de conversa (app-id "ultron", tamanho fixo: o Hyprland a deixa flutuante e centralizada
-//   sozinho): a conversa em primeiro plano, a Mente viva ao fundo, o campo de texto embaixo e o
+//   sozinho): a conversa em primeiro plano, a Marota no canto, o campo de texto embaixo e o
 //   registro numa gaveta lateral.
-// O campo é um shader (shaders/campo.frag): a CPU só avança os relógios, 10 vezes por segundo em repouso.
-// O ritmo (velocidades por estado, transições, picos, respiração da parede) mora em visual.json.
+// Geometria, cores e tempos do mascote em mascote.json; o resto do ritmo da janela em visual.json.
 //
 // Segurança:
 // - token só pelo ambiente; nada que o Ultron executa alcança o socket;
@@ -57,23 +55,28 @@ ShellRoot {
     }
     Timer { id: noticeHide; interval: 1800; onTriggered: root.notice = "" }
 
-    // ---------------------------------------------------------------- o que o shader recebe
-    property real flowT: 0               // relógios: avançam na velocidade do estado, nunca saltam
-    property real sigT: 0
-    property real waveT: 0
-    property real real: 0                // tempo de parede (respiração)
-    property real energy: 0              // intensidade final (estado + pico), o que o shader vê
-    property real busy: 0
-    property real bright: 0.38
-    property real breath: 0
-    property real speech: 0
-    property real ask: 0
-    property real pass: 0
-    property real peak: 0                // pico de energia de um evento: sobe e desce devagar
-    property bool peakRising: false
-    // valores atuais (suavizados) de cada parâmetro do estado
-    property var cur: ({ fluxo: 0.012, sinais: 0.025, ondas: 0, energia: 0, densidade: 0.03, brilho: 0.38 })
-    readonly property real density: Math.min(1, memories / 120)
+    // ---------------------------------------------------------------- o que a Marota recebe
+    // Só entradas: o mascote (Mascote.qml) decide sozinho as transições, a piscada e a respiração.
+    readonly property string face: root.asking ? "pedindo" : root.mode
+    property string verdict: ""          // permitido | negado: a reação ao fim de um pedido
+    property bool allowed: false         // o Java confirmou ({"t":"passagem"}) que o pedido aberto passou
+    property real voiceLevel: 0          // nível da voz agora, tocado do envelope que o Java manda
+
+    // A voz: o Java manda o envelope da fala inteira ({"t":"voz_envelope","passo_ms":40,"niveis":[...]}),
+    // e ele é tocado aqui no relógio, para a boca acompanhar o áudio. São só números entre 0 e 1.
+    property var envelope: []
+    property real envelopeStep: 40
+    property real envelopeStart: 0
+    Timer {
+        id: envelopePlay
+        interval: 33
+        repeat: true
+        onTriggered: {
+            const i = Math.floor((Date.now() - root.envelopeStart) / root.envelopeStep);
+            if (i >= root.envelope.length || root.mode !== "falando") { root.voiceLevel = 0; stop(); return; }
+            root.voiceLevel = root.envelope[i];
+        }
+    }
 
     readonly property color ink: "#06070a"
     readonly property color panel: "#0b0d11"
@@ -92,15 +95,6 @@ ShellRoot {
 
     // ---------------------------------------------------------------- visual.json (recarrega ao salvar)
     readonly property var defaults: ({
-        transicao_s: 0.8,
-        estados: {
-            repouso:  { fluxo: 0.012, sinais: 0.025, ondas: 0.00, energia: 0.00, densidade: 0.03, brilho: 0.38 },
-            pensando: { fluxo: 0.030, sinais: 0.150, ondas: 0.00, energia: 1.00, densidade: 0.80, brilho: 1.00 },
-            falando:  { fluxo: 0.025, sinais: 0.100, ondas: 0.18, energia: 0.45, densidade: 0.30, brilho: 0.85 },
-            pedindo:  { fluxo: 0.015, sinais: 0.070, ondas: 0.00, energia: 0.35, densidade: 0.25, brilho: 0.80 }
-        },
-        pico: { subida_s: 0.7, descida_s: 3.5, intensidade: 0.45 },
-        parede: { respiracao_s: 8.0, amplitude: 0.30 },
         conversa: { veu: 0.62, gaveta_s: 0.24 }
     })
     property var visual: defaults
@@ -113,24 +107,13 @@ ShellRoot {
             try {
                 const v = JSON.parse(text());
                 // o que faltar ou vier errado fica no padrão
-                const est = {};
-                for (const k in root.defaults.estados) est[k] = Object.assign({}, root.defaults.estados[k], v.estados?.[k] ?? {});
-                root.visual = {
-                    transicao_s: Math.max(0.1, Number(v.transicao_s ?? root.defaults.transicao_s)),
-                    estados: est,
-                    pico: Object.assign({}, root.defaults.pico, v.pico ?? {}),
-                    parede: Object.assign({}, root.defaults.parede, v.parede ?? {}),
-                    conversa: Object.assign({}, root.defaults.conversa, v.conversa ?? {})
-                };
+                root.visual = { conversa: Object.assign({}, root.defaults.conversa, v.conversa ?? {}) };
             } catch (e) {
                 console.warn("visual.json inválido, usando o padrão:", e);
                 root.visual = root.defaults;
             }
         }
     }
-
-    // um evento (pensar, falar, pedir) dispara um pico de energia lento
-    function surge() { root.peakRising = true; }
 
     // ---------------------------------------------------------------- ligação com o Java
     Socket {
@@ -159,7 +142,6 @@ ShellRoot {
         if (!root.asking || !root.armed) return;
         link.write(JSON.stringify({ t: "resposta", id: root.request.id, permitir: allow }) + "\n");
         link.flush();
-        if (allow) root.pass = 1; // o único momento em que ele atravessa
         root.request = null;
         root.armed = false;
     }
@@ -199,15 +181,17 @@ ShellRoot {
         let m;
         try { m = JSON.parse(raw); } catch (e) { return; }
         if (m.t === "pedido") {
-            root.surge();
+            root.allowed = false;
             root.armed = false;
             root.request = { id: m.id, ferramenta: String(m.ferramenta ?? ""), motivo: String(m.motivo ?? ""),
                              exato: (m.exato ?? []).map(String) };
             arm.restart();
         } else if (m.t === "fim_pedido") {
             if (root.request && root.request.id === m.id) { root.request = null; root.armed = false; }
+            root.verdict = "";                                   // a reação toca de novo a cada pedido
+            root.verdict = root.allowed ? "permitido" : "negado";
         } else if (m.t === "passagem") {
-            root.pass = 1; // o Java confirma que um pedido foi permitido
+            root.allowed = true; // o Java confirma que o pedido foi permitido
         } else if (m.t === "voz") {
             root.voiceOn = m.ligada === true; // o estado lembrado; sem aviso no balão
         } else if (m.t === "dados") {
@@ -227,83 +211,21 @@ ShellRoot {
             chat.clear();
         } else if (m.t === "estado") {
             if (m.modo === "falando" || (m.modo === "repouso" && m.fala !== "")) balloonHide.restart();
-            if (m.modo !== root.mode && (m.modo === "pensando" || m.modo === "falando")) root.surge();
             root.mode = String(m.modo);
             root.line = String(m.fala ?? "");
             root.memories = Number(m.memorias) || 0;
+        } else if (m.t === "voz_envelope") {
+            root.envelope = (Array.isArray(m.niveis) ? m.niveis : []).slice(0, 20000)
+                .map(x => Math.max(0, Math.min(1, Number(x) || 0)));
+            root.envelopeStep = Math.max(10, Number(m.passo_ms) || 40);
+            root.envelopeStart = Date.now();
+            envelopePlay.restart();
         } else if (m.t === "teste" && root.testing) {
             root.test(m);
         }
     }
 
-    // ---------------------------------------------------------------- o relógio
-    // Uma única batida move tudo: 10 Hz em repouso, 20 Hz no resto. Cada parâmetro se aproxima do alvo
-    // do estado com a mesma constante (transicao_s), inclusive as velocidades, então não há saltos.
-    Timer {
-        id: beat
-        readonly property bool calm: root.mode === "repouso" && root.ask < 0.01 && root.pass < 0.01
-                                     && root.peak < 0.01 && root.energy < 0.03
-        interval: calm ? 100 : 50   // o movimento é lento: 10 Hz em repouso e 20 Hz no resto bastam
-        repeat: true
-        running: true
-        property real last: Date.now()
-        onTriggered: {
-            const now = Date.now();
-            const dt = Math.min(0.1, (now - last) / 1000);
-            last = now;
-            const v = root.visual;
-            // ~95% do caminho em transicao_s
-            const k = 1 - Math.exp(-dt * 3 / v.transicao_s);
-            const target = v.estados[root.mode] ?? v.estados.repouso;
-            const c = Object.assign({}, root.cur);
-            for (const key in target) c[key] += (Number(target[key]) - c[key]) * k;
-            root.cur = c;
-
-            // pico: sobe em subida_s, desce em descida_s
-            if (root.peakRising) {
-                root.peak += (1 - root.peak) * (1 - Math.exp(-dt * 3 / Math.max(0.1, v.pico.subida_s)));
-                if (root.peak > 0.95) root.peakRising = false;
-            } else {
-                root.peak *= Math.exp(-dt * 3 / Math.max(0.1, v.pico.descida_s));
-            }
-
-            const boost = root.peak * v.pico.intensidade;
-            root.energy = Math.min(1, c.energia + boost);
-            root.busy = Math.min(1, c.densidade + boost * 0.4);
-            root.bright = Math.min(1, c.brilho + boost * 0.3);
-            root.speech += ((root.mode === "falando" ? 1 : 0) - root.speech) * k;
-            root.ask += ((root.asking ? 1 : 0) - root.ask) * k;
-            root.pass = Math.max(0, root.pass - dt / 1.6);
-
-            root.flowT += dt * c.fluxo;
-            root.sigT += dt * c.sinais;
-            root.waveT += dt * c.ondas;
-            root.real += dt;
-            root.breath = Math.sin(root.real * 6.2832 / Math.max(1, v.parede.respiracao_s)) * v.parede.amplitude;
-        }
-    }
-
     // ---------------------------------------------------------------- peças
-    component Campo: ShaderEffect {
-        property real compact: 0
-        property real gateX: 0.7
-        property real gateY: -0.7
-        readonly property real aspect: width / Math.max(1, height)
-        readonly property real pixels: height
-        readonly property real flowT: root.flowT
-        readonly property real sigT: root.sigT
-        readonly property real waveT: root.waveT
-        readonly property real energy: root.energy
-        readonly property real busy: root.busy
-        readonly property real bright: root.bright
-        readonly property real breath: root.breath
-        readonly property real speech: root.speech
-        readonly property real ask: root.ask
-        readonly property real pass: root.pass
-        readonly property real density: root.density
-        fragmentShader: Qt.resolvedUrl("shaders/campo.frag.qsb")
-    }
-
     // Um botão só de mouse. Com "confirmar", o primeiro clique pede confirmação e só o segundo age.
     component Botao: Rectangle {
         id: b
@@ -568,21 +490,12 @@ ShellRoot {
                 width: 440
             }
 
-            // o ícone: o campo em miniatura num lacre, com um anel que diz o estado
+            // o ícone: a Marota, com o corpo e a sombra vindos do Blender e o rosto desenhado ao vivo
             Item {
                 id: icon
-                width: 72; height: 72
-                anchors { right: parent.right; bottom: parent.bottom }
-                Rectangle { anchors.fill: parent; radius: 20; color: root.ink; opacity: 0.94 }
-                Campo { anchors.fill: parent; anchors.margins: 3; compact: 1; gateX: -0.45; gateY: 0.89 }
-                Rectangle {
-                    anchors.fill: parent
-                    radius: 20
-                    color: "transparent"
-                    border.width: root.asking ? 2 : 1
-                    border.color: root.stateColor
-                    opacity: root.asking ? 0.9 : 0.45
-                }
+                width: 88; height: 88
+                anchors { right: parent.right; bottom: parent.bottom; rightMargin: 8; bottomMargin: 8 }
+                Mascote { anchors.fill: parent; estado: root.face; reacao: root.verdict; nivel: root.voiceLevel }
                 // esquerdo: abre e fecha a janela; direito: liga e desliga a voz
                 MouseArea {
                     anchors.fill: parent
@@ -632,15 +545,6 @@ ShellRoot {
             readonly property real colW: Math.min(640, width - (root.drawerOpen ? drawerW : 0) - 72)
             readonly property real colX: Math.round((width - (root.drawerOpen ? drawerW : 0) - colW) / 2)
 
-            // a Mente ao fundo, a janela inteira
-            // (recortado onde a gaveta cobre: o shader não gasta desenhando atrás dela)
-            Item {
-                anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                width: drawer.visible ? drawer.x : parent.width
-                clip: true
-                Campo { id: field; width: bigFace.width; height: bigFace.height; gateX: 0.82; gateY: -0.57 }
-            }
-
             // um véu atrás da conversa, para ler por cima das fibras
             Rectangle {
                 x: bigFace.colX - 90
@@ -654,6 +558,15 @@ ShellRoot {
                     GradientStop { position: 0.84; color: Qt.rgba(0.024, 0.027, 0.04, root.visual.conversa.veu) }
                     GradientStop { position: 1.0; color: "transparent" }
                 }
+            }
+
+            // a Marota, no canto de baixo à esquerda, fora da coluna da conversa (some com a gaveta aberta)
+            Mascote {
+                width: 120; height: 120
+                anchors { left: parent.left; bottom: parent.bottom; leftMargin: 26; bottomMargin: 22 }
+                visible: !root.drawerOpen && bigFace.colX > 150
+                ativo: big.visible
+                estado: root.face; reacao: root.verdict; nivel: root.voiceLevel
             }
 
             // ---------------------------------------------------------- topo: nome, estado e controles

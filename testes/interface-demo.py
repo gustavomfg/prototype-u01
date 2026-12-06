@@ -16,7 +16,8 @@ Uso:
   --voz: fala as respostas (voz/falar.py + pw-play) quando a voz estiver ligada na interface.
   PASSO=segundos entre etapas do roteiro (padrão 1.6).
 """
-import json, os, queue, secrets, shutil, socket, sqlite3, subprocess, sys, tempfile, threading, time
+import json
+import math, os, queue, secrets, shutil, socket, sqlite3, subprocess, sys, tempfile, threading, time
 from datetime import date
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -137,11 +138,36 @@ def say(quem, texto, vivo=False):
     i = next(ids); send({"t": "msg", "id": i, "quem": quem, "texto": texto, "vivo": vivo}); return i
 
 
+def envelope(segundos, passo_ms=40):
+    """Envelope de voz de mentira (sílabas de ~180 ms com pausas), no formato que o Java vai mandar."""
+    n = max(1, int(segundos * 1000 / passo_ms))
+    niveis = []
+    for k in range(n):
+        t = k * passo_ms / 1000
+        silaba = 0.5 + 0.5 * math.sin(t * 2 * math.pi / 0.36)
+        frase = 1 if math.sin(t * 2 * math.pi / 2.3) > -0.55 else 0
+        niveis.append(round(frase * silaba * (0.55 + 0.45 * abs(math.sin(t * 7.3))), 2))
+    return {"t": "voz_envelope", "passo_ms": passo_ms, "niveis": niveis}
+
+
+def envelope_wav(caminho, passo_ms=40):
+    """O envelope de um WAV de verdade: RMS a cada passo_ms, normalizado pelo pico."""
+    import array, wave
+    with wave.open(caminho) as w:
+        canais, taxa = w.getnchannels(), w.getframerate()
+        a = array.array("h", w.readframes(w.getnframes()))
+    janela = max(1, int(taxa * passo_ms / 1000)) * canais
+    rms = [math.sqrt(sum(x * x for x in a[i:i + janela]) / max(1, len(a[i:i + janela]))) for i in range(0, len(a), janela)]
+    pico = max(rms + [1.0])
+    return {"t": "voz_envelope", "passo_ms": passo_ms, "niveis": [round(min(1.0, r / pico * 1.3), 2) for r in rms]}
+
+
 def stream(text, speed=0.06):
     """A resposta chegando aos pedaços, como do modelo; com voz, o áudio depois (como no Java)."""
     i = say("ultron", "", vivo=True)
     state("falando" if not voice_on["v"] else "pensando")
     words = text.split(" ")
+    if not voice_on["v"]: send(envelope(len(words) * speed))
     for n, w in enumerate(words):
         piece = w if n == 0 else " " + w
         send({"t": "trecho", "id": i, "texto": piece})
@@ -154,6 +180,7 @@ def stream(text, speed=0.06):
                         os.path.join(here, "..", "voz", "falar.py"), "--saida", wav], input=text.encode(), check=False)
         if os.path.exists(wav):
             state("falando", text)
+            send(envelope_wav(wav))
             subprocess.run(["pw-play", wav])
     state("repouso", text)
     return i
@@ -337,7 +364,7 @@ try:
 
         say("voce", "Rode ls na minha pasta de projetos.")
         state("pensando"); time.sleep(step); shot("pensando")
-        i = say("ultron", "", vivo=True); state("falando")
+        i = say("ultron", "", vivo=True); state("falando"); send(envelope(1.2))
         for w_ in "Para isso preciso rodar um comando na sua pasta. Peço antes, como sempre.".split(" "):
             send({"t": "trecho", "id": i, "texto": w_ + " "}); time.sleep(0.07)
             if w_ == "pasta.": shot("falando")

@@ -1,21 +1,8 @@
 {
-  "_leia": "Configuração visual da Contenção. Recarrega sozinha ao salvar. Velocidades em ciclos por segundo do campo: valores pequenos = movimento lento e pesado. Os estados se distinguem mais por energia, densidade e brilho do que por velocidade.",
-
-  "transicao_s": 0.8,
-
-  "estados": {
-    "repouso":  { "fluxo": 0.012, "sinais": 0.025, "ondas": 0.00, "energia": 0.00, "densidade": 0.03, "brilho": 0.38 },
-    "pensando": { "fluxo": 0.030, "sinais": 0.150, "ondas": 0.00, "energia": 1.00, "densidade": 0.80, "brilho": 1.00 },
-    "falando":  { "fluxo": 0.025, "sinais": 0.100, "ondas": 0.18, "energia": 0.45, "densidade": 0.30, "brilho": 0.85 },
-    "pedindo":  { "fluxo": 0.015, "sinais": 0.070, "ondas": 0.00, "energia": 0.35, "densidade": 0.25, "brilho": 0.80 }
-  },
-
-  "_pico": "Cada evento (começar a pensar, começar a falar, um pedido) dá um pico de energia que sobe e desce devagar.",
-  "pico": { "subida_s": 0.7, "descida_s": 3.5, "intensidade": 0.45 },
-
-  "_parede": "A parede não treme: só respira, devagar.",
-  "parede": { "respiracao_s": 8.0, "amplitude": 0.30 },
-
-  "_conversa": "A janela de conversa: 'veu' é o quanto o fundo escurece atrás do texto (0 a 1); 'gaveta_s' é quanto a gaveta do registro leva para abrir.",
-  "conversa": { "veu": 0.62, "gaveta_s": 0.24 }
+  "_leia": "Configuração visual da janela de conversa. Recarrega sozinha ao salvar. O mascote (geometria, cores, tempos das transições, piscada e respiração) fica em mascote.json.",
+  "_conversa": "'veu' é o quanto o fundo escurece atrás do texto (0 a 1); 'gaveta_s' é quanto a gaveta do registro leva para abrir.",
+  "conversa": {
+    "veu": 0.62,
+    "gaveta_s": 0.24
+  }
 }
