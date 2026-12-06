@@ -98,34 +98,93 @@ e nós de decisão presos num lacre. O fluxo pressiona a parede; a permissão é
   respira. Toda transição leva ~0,8 s, e cada evento (pensar, falar, pedir) dá um pico de energia que sobe e
   desce devagar.
 - **`interface/visual.json`:** velocidades máximas por estado (fluxo, sinais, ondas), energia, densidade e
-  brilho, duração das transições, pico dos eventos e respiração da parede. Recarrega ao salvar, sem reiniciar.
-- **Dois modos:** um ícone de 96×96 no canto inferior direito (só ele recebe cliques; balão curto com o fim da
-  fala) e uma janela normal e redimensionável. Clicar no ícone abre e fecha a janela; dentro dela, o "×" ou Esc
-  fecham. Fechar só volta ao ícone: não encerra o Ultron nem responde um pedido aberto, que segue no cartão.
-- **Registro da janela, só dados reais** (`ui/Registro.java`): modelo, memórias por tipo, reflexão em vigor,
-  falas e permissões do dia (tabela `decisions`), requisições ao modelo hoje (tabela `requests`, contadas a cada
-  envio ao OpenRouter, por conversa, memória e reflexão) e últimas ações.
+  brilho, duração das transições, pico dos eventos, respiração da parede e, em `conversa`, o véu atrás do texto
+  e o tempo da gaveta. Recarrega ao salvar, sem reiniciar.
+
+### A janela de conversa (em demonstração; ainda não ligada ao Java)
+A conversa em primeiro plano e a Mente viva ao fundo: o campo ocupa a janela inteira, com um véu escuro atrás
+da coluna de texto.
+- **Topo:** nome, o estado (em repouso, pensando, falando, aguardando você) e três controles: voz, registro e
+  "×".
+- **Conversa:** histórico rolável; as suas falas à direita, as dele à esquerda com um fio que fica aceso
+  enquanto a resposta chega em streaming (com cursor); ações de ferramenta em linha fina (▲ feita, ▽ negada);
+  saídas de comando (`/memoria`, `/reflexoes`) em bloco monoespaçado; "pensando ·" enquanto ele pensa.
+- **Campo de texto embaixo:** Enter envia, Shift+Enter quebra a linha, `/` mostra os comandos com descrição
+  (clique ou Tab completa), Esc fecha a janela. Máximo de 8000 caracteres por mensagem.
+- **Pedido de permissão:** com a janela aberta, o cartão aparece sobre a conversa, logo acima do campo; com
+  ela fechada, sobre o ícone, como antes. Os dois têm o motivo, o comando ou caminho completo, Permitir e Negar.
+- **Registro numa gaveta** (botão do meio no topo): hoje (falas, permitidas, negadas), requisições ao modelo,
+  modelo com "trocar" (preenche `/modelo `), memórias com "esquecer" em cada uma, reflexões com "ver" e
+  "reverter", "lembrar agora", "refletir", "limpar conversa" e "encerrar o Ultron". O que apaga ou encerra
+  pede um segundo clique ("apagar?", "voltar?", "encerrar?"). Todos os controles mandam o mesmo texto que você
+  digitaria (`/esquecer 3`, `/lembrar`...), pelo mesmo caminho do campo.
+- **O ícone:** 72×72 no canto inferior direito, com um anel que muda de cor com o estado (âmbar no pedido).
+  Clique esquerdo abre e fecha a janela; direito liga e desliga a voz. É uma camada `Top` sem teclado
+  (`keyboardFocus: None`): não rouba foco e fica abaixo de janelas em tela cheia; só com um pedido aberto e a
+  janela fechada ela sobe para `Overlay`. Isso eu não testei com uma janela em tela cheia.
+
+**Segurança do campo de texto:** o campo só produz `{"t":"mensagem","texto":…}`; a única saída que responde a
+pedido é o clique no cartão (só mouse, armado em 0,8 s, com o token). Texto que vem do modelo, de arquivos ou de
+comandos é mostrado como texto puro (`PlainText`, inclusive nos números da gaveta): nada vira HTML, link ou ação.
+O roteiro da demonstração confere isso:
+- com um pedido aberto e armado, digitar e dar Enter em `{"t":"resposta","id":…,"permitir":true}`,
+  "Permitir", "sim" e o mesmo com quebra de linha ou U+2028 nunca gera uma resposta;
+- cada texto sai como uma única linha de mensagem, intacta;
+- branco e textos longos demais não saem; Shift+Enter não envia;
+- `<b>`, `<a href>`, `<img onerror>`, `<script>` e markdown aparecem como letras.
+
+### No Hyprland, sem tocar na sua configuração
+Testado no Hyprland 0.57.2 abrindo e fechando a janela de verdade:
+- **app-id `ultron`** (`//@ pragma AppId ultron` no `shell.qml`) e título "Ultron";
+- **tamanho fixo 980×720** (mínimo = máximo): o Hyprland trata como janela de tamanho fixo e, sem regra
+  nenhuma, abre flutuante e centralizada na área útil (descontada a barra do noctalia), fora do mosaico;
+- **foco:** ao abrir, a janela fica ativa e o cursor já está no campo de texto; ao fechar (Esc, "×" ou clique no
+  ícone), o foco volta para a janela em que você estava (conferido com `hyprctl activewindow`);
+- reabrir repete tudo isso.
+
+Não é preciso regra. Se quiser tirar a borda e fixar o tamanho mesmo se o Quickshell mudar, cole no fim do
+`~/.config/hypr/hyprland.lua`, junto das outras `hl.window_rule`. Não apliquei esta regra; os nomes seguem o
+formato do seu arquivo:
+```lua
+-- Ultron: a janela de conversa (já abre flutuante, 980×720 e centralizada sem esta regra)
+hl.window_rule({
+    name  = "ultron-conversa",
+    match = { class = "^ultron$" },
+
+    float       = true,
+    size        = "980 720",
+    center      = true,
+    border_size = 0,
+    rounding    = 14,
+})
+```
+
+### Demonstração e testes
+- `testes/interface-demo.py`: conversa interativa na janela, sem o Java e sem o modelo (não gasta requisição).
+  As respostas são de mentira e dizem isso. "rode ls" abre um pedido de verdade no cartão; `/memoria` e
+  `/reflexoes` leem o banco real só para leitura; os comandos que mudam algo só avisam. `/sair` fecha.
+- `testes/interface-demo.py --roteiro <pasta>`: roteiro automático que salva um retrato de cada tela e roda os
+  testes do campo de texto, da janela no Hyprland e do foco. Sai com erro se algo falhar.
+- `testes/interface-demo.py --cpu [s]`: mede a CPU do `qs` em repouso.
+- Só a demonstração liga `ULTRON_MENTE_TESTE=1`, que deixa ela digitar no campo pelo mesmo caminho do Enter;
+  o Java nunca define essa variável, e sem ela a mensagem `teste` é ignorada.
+- `--filme <pasta>` (ou `ULTRON_MENTE_FILME`) salva quadros a cada 100 ms e monta um GIF por estado.
+  `interface/shaders/build.sh` recompila o shader (precisa do `qsb`).
+
+### Como está ligado ao Java hoje (antes da conversa na janela)
 - **Instância separada** (`qs -p interface`): não mexe no noctalia nem no `hyprland.lua`. O `./ultron` abre a
   interface ao iniciar e ela fecha junto; `ULTRON_OVERLAY=0` desliga, e o terminal segue igual.
 - **Protocolo:** `$XDG_RUNTIME_DIR/ultron/mente.sock` (pasta 0700, socket 0600), JSON por linha: `ola`
-  (token), `estado`, `dados`, `pedido`, `resposta`, `fim_pedido`, `passagem`.
-- **Pedidos de permissão:** com a interface aberta, a decisão sai do cartão que se abre sobre o ícone, com o
-  motivo, o comando ou caminho completo, Permitir e Negar (o terminal mostra o mesmo pedido e o resultado). Só o
-  mouse decide; os botões armam depois de 0,8 s; com pedido aberto, a superfície sobe para a camada `Overlay`
-  (acima de tela cheia) e só o cartão e o ícone recebem cliques. A janela normal nunca tem botões. Sem resposta
-  em 60 s, interface fechada, erro ou resposta malformada: negado. Sem interface, o terminal pergunta.
+  (token), `estado`, `dados`, `pedido`, `resposta`, `fim_pedido`, `passagem`, `voz`. A conversa na janela
+  acrescenta `msg`, `trecho`, `fim_msg`, `historico` e `limpar` (do Java) e `mensagem` (da janela).
 - **Quem pode aprovar:** só a conexão que apresentar o token da sessão (256 bits, gerado a cada execução,
   passado só no ambiente do `qs`; nunca em argumentos ou arquivos). Uma conexão autenticada por vez; resposta
-  vale só para o pedido aberto. Nada que o Ultron executa alcança o socket (runtime vazio + Landlock), lê o token
-  (PIDs isolados) ou clica (sem `uinput`, sem Wayland nos comandos, sem mouse/teclado virtual nos apps).
+  vale só para o pedido aberto. Sem resposta em 60 s, interface fechada, erro ou resposta malformada: negado.
+  Nada que o Ultron executa alcança o socket (runtime vazio + Landlock), lê o token (PIDs isolados) ou clica
+  (sem `uinput`, sem Wayland nos comandos, sem mouse/teclado virtual nos apps).
 - **Custo:** o campo roda na GPU; a CPU só avança os relógios (10 Hz em repouso, 20 Hz no resto). Medido em
-  repouso: ~1,1% de um núcleo só com o ícone, ~2,5% com a janela aberta em tela cheia.
-- **Modo demonstração, para testes:** `testes/interface-demo.py [--janela] [--retratos <pasta>]` passa pelos
-  estados e por um pedido de mentira sem o Java e sem o modelo, com o mesmo protocolo e dados lidos do banco real
-  só para leitura (marcados "DEMONSTRAÇÃO"). Com `ULTRON_MENTE_RETRATO=<pasta>` (também no `./ultron`), a
-  interface salva um PNG do ícone e da janela a cada estado; `ULTRON_MENTE_JANELA=1` já abre a janela.
-  Com `--filme <pasta>` (ou `ULTRON_MENTE_FILME`), salva quadros a cada 100 ms e monta um GIF por estado.
-  `interface/shaders/build.sh` recompila o shader (precisa do `qsb`).
+  repouso, em % de um núcleo: ~1,0% só com o ícone, ~1,8% com a janela aberta, ~0,9% com a gaveta aberta
+  (o campo não é desenhado atrás dela).
 
 ## Voz
 TTS local, sem rede e sem gastar requisições: Piper com a voz `pt_BR-faber-medium` (a mais grave e natural das
