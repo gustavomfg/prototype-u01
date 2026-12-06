@@ -203,7 +203,7 @@ def ask(tool, why, exact, wait=60):
         if m.get("t") == "fechou":
             answer = "negado: o painel fechou"; break
         others.append(m)
-    send({"t": "fim_pedido", "id": pid})
+    send({"t": "fim_pedido", "id": pid, "permitido": answer == "permitido"})  # como o Java
     if answer == "permitido": send({"t": "passagem"})
     for m in others: inbox.put(m)  # mensagens digitadas durante o pedido continuam na fila, como mensagens
     return answer or "negado: ninguém respondeu a tempo"

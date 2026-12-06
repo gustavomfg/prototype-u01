@@ -230,7 +230,17 @@ public class Mente implements AutoCloseable {
         if (c != null) send(c, lastData);
     }
 
-    /** Um pedido foi permitido: o instante em que o feixe atravessa a parede. */
+    /** A voz começou a tocar: o nível do áudio da fala inteira, para a boca da Marota acompanhar. */
+    public void voiceEnvelope(int passoMs, double[] niveis) {
+        SocketChannel c = trusted;
+        if (c == null) return;
+        ObjectNode n = OpenRouter.JSON.createObjectNode().put("t", "voz_envelope").put("passo_ms", passoMs);
+        var a = n.putArray("niveis");
+        for (double v : niveis) a.add(v);
+        send(c, n.toString());
+    }
+
+    /** Um pedido foi permitido (vem logo depois do fim_pedido). */
     public void passage() {
         SocketChannel c = trusted;
         if (c != null) send(c, "{\"t\":\"passagem\"}");
@@ -264,7 +274,9 @@ public class Mente implements AutoCloseable {
             open = null;
         }
         SocketChannel now = trusted;
-        if (now != null) send(now, OpenRouter.JSON.createObjectNode().put("t", "fim_pedido").put("id", id).toString());
+        // o fim do pedido já diz como acabou: é por ele que a Marota escolhe entre "permitido" e "negado"
+        if (now != null) send(now, OpenRouter.JSON.createObjectNode().put("t", "fim_pedido").put("id", id)
+                .put("permitido", d == Decisao.PERMITIDO).toString());
         return d;
     }
 

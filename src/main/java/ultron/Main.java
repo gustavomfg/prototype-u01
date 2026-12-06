@@ -57,6 +57,7 @@ public final class Main {
         voz.say(reply, new Voz.Tela() {
             public void falando(String dito) { show(Modo.FALANDO, dito); }
             public void fim(String texto) { show(Modo.REPOUSO, texto); }
+            public void envelope(int passoMs, double[] niveis) { mente.voiceEnvelope(passoMs, niveis); }
         });
     }
 

@@ -194,10 +194,11 @@ hl.window_rule({
 - **Instância separada** (`qs -p interface`): não mexe no noctalia nem no `hyprland.lua`. O `./ultron` abre a
   interface ao iniciar e ela fecha junto; `ULTRON_OVERLAY=0` desliga, e o terminal segue igual.
 - **Protocolo:** `$XDG_RUNTIME_DIR/ultron/mente.sock` (pasta 0700, socket 0600), JSON por linha: `ola`
-  (token), `estado`, `dados`, `pedido`, `resposta`, `fim_pedido`, `passagem`, `voz`. A Marota lê `passagem`
-  e `fim_pedido` para decidir entre "permitido" e "negado". Também aceita `voz_envelope`
-  (`{"passo_ms":40,"niveis":[0..1,…]}`), o nível do áudio de uma fala inteira, tocado no relógio da interface.
-  Esse o Java ainda não manda. A conversa na janela
+  (token), `estado`, `dados`, `pedido`, `resposta`, `fim_pedido`, `passagem`, `voz`. O `fim_pedido` traz
+  `"permitido": true|false`, e é por ele que a Marota escolhe a reação ("permitido" ou "negado"). Com a voz
+  ligada, quando o áudio começa o Java manda `voz_envelope` (`{"passo_ms":40,"niveis":[0..1,…]}`): o RMS do
+  WAV a cada 40 ms, normalizado pelo pico da fala. A interface toca esses números no próprio relógio, e a boca
+  abre e fecha com o áudio. São só números; se o cálculo falhar, a fala segue e a boca fica parada. A conversa na janela
   acrescenta `msg`, `trecho`, `fim_msg`, `historico` e `limpar` (do Java) e `mensagem` (da janela).
 - **Quem pode aprovar:** só a conexão que apresentar o token da sessão (256 bits, gerado a cada execução,
   passado só no ambiente do `qs`; nunca em argumentos ou arquivos). Uma conexão autenticada por vez; resposta

@@ -41,6 +41,13 @@ public class Painel {
     static BufferedReader reader(SocketChannel c) {
         return new BufferedReader(new InputStreamReader(Channels.newInputStream(c), StandardCharsets.UTF_8));
     }
+    /** A próxima linha de um tipo (pulando as outras). */
+    static String next(BufferedReader in, String tipo) throws Exception {
+        String l;
+        while ((l = in.readLine()) != null) if (l.contains("\"t\":\"" + tipo + "\"")) return l;
+        return "";
+    }
+
     /** Espera o pedido chegar ao cliente e devolve o id dele. */
     static long pedido(BufferedReader in) throws Exception {
         String l;
@@ -102,11 +109,16 @@ public class Painel {
         long id = pedido(in);
         say(panel, "{\"t\":\"resposta\",\"id\":" + id + ",\"permitir\":true}");
         check(f1.get() == Mente.Decisao.PERMITIDO, "Permitir no painel: permitido");
+        check(next(in, "fim_pedido").contains("\"permitido\":true"), "o fim do pedido diz que passou (a Marota reage com \"permitido\")");
         // negado
         var f2 = CompletableFuture.supplyAsync(() -> mente.ask(P, Duration.ofSeconds(5)));
         id = pedido(in);
         say(panel, "{\"t\":\"resposta\",\"id\":" + id + ",\"permitir\":false}");
         check(f2.get() == Mente.Decisao.NEGADO, "Negar no painel: negado");
+        check(next(in, "fim_pedido").contains("\"permitido\":false"), "o fim do pedido diz que foi negado");
+        mente.voiceEnvelope(40, new double[] {0, 0.5, 1});
+        check(next(in, "voz_envelope").equals("{\"t\":\"voz_envelope\",\"passo_ms\":40,\"niveis\":[0.0,0.5,1.0]}"),
+                "o envelope da voz chega como números, nada mais");
         // quem não se autenticou não decide, nem acertando o id
         var f3 = CompletableFuture.supplyAsync(() -> mente.ask(P, Duration.ofMillis(800)));
         id = pedido(in);

@@ -36,7 +36,11 @@ public final class Voz implements AutoCloseable {
         void falando(String dito);
         /** Acabou (ou falhou, ou foi silenciada): o texto inteiro. */
         void fim(String texto);
+        /** O áudio começou: o nível dele (0 a 1) a cada passoMs, a fala inteira, para a boca da Marota. */
+        default void envelope(int passoMs, double[] niveis) {}
     }
+
+    static final int PASSO_MS = 40;
 
     private static final int MAX_CHARS = 1500;  // respostas longas: fala o começo, até um fim de frase
     private static final int SYNTH_TIMEOUT_S = 60;
@@ -121,6 +125,13 @@ public final class Voz implements AutoCloseable {
             if (synth.exitValue() != 0) throw new IOException("síntese saiu com " + synth.exitValue());
             AudioFileFormat f = AudioSystem.getAudioFileFormat(wav.toFile());
             double seconds = f.getFrameLength() / (double) f.getFormat().getFrameRate();
+            double[] levels;
+            try {
+                levels = envelope(wav, PASSO_MS);
+            } catch (Exception e) {
+                levels = new double[0]; // sem envelope a boca só fica parada; a fala segue
+                note("envelope: " + e.getMessage());
+            }
 
             // 2. áudio, na jaula só de áudio; "falando" dura o que o áudio durar
             ProcessBuilder play = gate.sandboxed(Jaula.AUDIO, dir(), concat(player, wav.toString()));
@@ -128,6 +139,9 @@ public final class Voz implements AutoCloseable {
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.appendTo(log.toFile()));
             Process player = start(mine, play);
             if (player == null) return;
+            synchronized (lock) {
+                if (gen == mine) t.envelope(PASSO_MS, levels);
+            }
             String[] words = spoken.strip().split("\\s+");
             long t0 = System.nanoTime();
             while (!player.waitFor(200, TimeUnit.MILLISECONDS)) {
@@ -192,6 +206,37 @@ public final class Voz implements AutoCloseable {
             Files.writeString(log, LocalDateTime.now().withNano(0) + " voz: " + msg + "\n", StandardCharsets.UTF_8,
                     StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } catch (IOException ignored) {}
+    }
+
+    /**
+     * O nível do áudio a cada passoMs: RMS da janela, normalizado pelo pico da fala (com folga, para a boca
+     * abrir de verdade nas sílabas fortes) e arredondado em 2 casas. Só números: é o que vai para a tela.
+     */
+    public static double[] envelope(Path wav, int passoMs) throws IOException, javax.sound.sampled.UnsupportedAudioFileException {
+        try (var src = AudioSystem.getAudioInputStream(wav.toFile())) {
+            var f = src.getFormat();
+            var pcm = new javax.sound.sampled.AudioFormat(f.getSampleRate(), 16, f.getChannels(), true, false);
+            try (var in = AudioSystem.getAudioInputStream(pcm, src)) {
+                byte[] b = in.readAllBytes();
+                int frame = 2 * f.getChannels();
+                int per = Math.max(1, Math.round(f.getSampleRate() * passoMs / 1000f));
+                int n = (b.length / frame + per - 1) / per;
+                double[] rms = new double[n];
+                double peak = 1;
+                for (int w = 0; w < n; w++) {
+                    double sum = 0;
+                    int count = 0;
+                    for (int i = w * per * frame; i < Math.min(b.length - 1, (w + 1) * per * frame); i += 2, count++) {
+                        int v = (short) ((b[i] & 0xff) | (b[i + 1] << 8));
+                        sum += (double) v * v;
+                    }
+                    rms[w] = Math.sqrt(sum / Math.max(1, count));
+                    peak = Math.max(peak, rms[w]);
+                }
+                for (int w = 0; w < n; w++) rms[w] = Math.round(Math.min(1, rms[w] / peak * 1.3) * 100) / 100.0;
+                return rms;
+            }
+        }
     }
 
     // ------------------------------------------------------------------ o que é falado

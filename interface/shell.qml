@@ -59,7 +59,7 @@ ShellRoot {
     // Só entradas: o mascote (Mascote.qml) decide sozinho as transições, a piscada e a respiração.
     readonly property string face: root.asking ? "pedindo" : root.mode
     property string verdict: ""          // permitido | negado: a reação ao fim de um pedido
-    property bool allowed: false         // o Java confirmou ({"t":"passagem"}) que o pedido aberto passou
+    property bool allowed: false         // passagem recebida (o fim_pedido do Java já traz "permitido")
     property real voiceLevel: 0          // nível da voz agora, tocado do envelope que o Java manda
 
     // A voz: o Java manda o envelope da fala inteira ({"t":"voz_envelope","passo_ms":40,"niveis":[...]}),
@@ -73,7 +73,8 @@ ShellRoot {
         repeat: true
         onTriggered: {
             const i = Math.floor((Date.now() - root.envelopeStart) / root.envelopeStep);
-            if (i >= root.envelope.length || root.mode !== "falando") { root.voiceLevel = 0; stop(); return; }
+            // fora de "falando" o mascote ignora o nível; a fala interrompida para quando chegar outra
+            if (i >= root.envelope.length) { root.voiceLevel = 0; stop(); return; }
             root.voiceLevel = root.envelope[i];
         }
     }
@@ -189,7 +190,8 @@ ShellRoot {
         } else if (m.t === "fim_pedido") {
             if (root.request && root.request.id === m.id) { root.request = null; root.armed = false; }
             root.verdict = "";                                   // a reação toca de novo a cada pedido
-            root.verdict = root.allowed ? "permitido" : "negado";
+            // o Java diz no próprio fim_pedido como acabou; sem o campo, vale a passagem já recebida
+            root.verdict = (typeof m.permitido === "boolean" ? m.permitido : root.allowed) ? "permitido" : "negado";
         } else if (m.t === "passagem") {
             root.allowed = true; // o Java confirma que o pedido foi permitido
         } else if (m.t === "voz") {
