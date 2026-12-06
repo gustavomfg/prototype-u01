@@ -14,5 +14,8 @@
   "pico": { "subida_s": 0.7, "descida_s": 3.5, "intensidade": 0.45 },
 
   "_parede": "A parede não treme: só respira, devagar.",
-  "parede": { "respiracao_s": 8.0, "amplitude": 0.30 }
+  "parede": { "respiracao_s": 8.0, "amplitude": 0.30 },
+
+  "_conversa": "A janela de conversa: 'veu' é o quanto o fundo escurece atrás do texto (0 a 1); 'gaveta_s' é quanto a gaveta do registro leva para abrir.",
+  "conversa": { "veu": 0.62, "gaveta_s": 0.24 }
 }
