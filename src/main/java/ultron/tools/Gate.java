@@ -38,7 +38,8 @@ import ultron.llm.OpenRouter;
  *  3. Sandbox (bwrap + ultron-cela) em todo processo lançado:
  *     - /dev mínimo (sem uinput, hidraw, input...); apps recebem só a GPU;
  *     - XDG_RUNTIME_DIR vazio: sem Hyprland, D-Bus, X11, chaveiro; apps recebem só um socket Wayland
- *       marcado como sandbox (sem teclado/mouse virtuais nem captura) e o áudio;
+ *       marcado como sandbox (sem teclado/mouse virtuais nem captura) e o áudio; a voz toca numa
+ *       jaula só com o áudio, sem TCP nenhum;
  *     - Landlock: conexão a sockets Unix só nas pastas liberadas (docker, D-Bus, X11, attach de JVM,
  *       editores: negados), TCP só nas portas 80/443/53 (+ ULTRON_PORTAS_TCP), sockets abstratos e
  *       sinais só dentro da sandbox, no_new_privs;
@@ -199,7 +200,7 @@ public final class Gate {
         if (!approver.approve(p)) return "Gustavo negou.";
 
         List<String> argv = new ArrayList<>(List.of("setsid", "-f"));
-        argv.addAll(jail(true, home));
+        argv.addAll(jail(Jaula.APLICATIVO, home));
         argv.addAll(cmd);
         ProcessBuilder pb = new ProcessBuilder(argv)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
@@ -355,7 +356,7 @@ public final class Gate {
         if (!approver.approve(p)) return "Gustavo negou.";
 
         Set<Path> absentBefore = absentProtected();
-        List<String> argv = new ArrayList<>(jail(false, cwd));
+        List<String> argv = new ArrayList<>(jail(Jaula.COMANDO, cwd));
         argv.addAll(List.of("bash", "-c", command));
         Path out = Files.createTempFile("ultron-cmd", ".out");
         try {
@@ -383,12 +384,37 @@ public final class Gate {
             "DBUS_SESSION_BUS_ADDRESS", "HYPRLAND_INSTANCE_SIGNATURE", "HYPRLAND_CMD", "SWAYSOCK", "I3SOCK",
             "AT_SPI_BUS_ADDRESS", "TMUX", "KITTY_LISTEN_ON", "NVIM", "VSCODE_IPC_HOOK_CLI", "DOCKER_HOST");
 
+    /** As jaulas. Todas com credenciais ocultas, o Ultron só leitura, PIDs isolados e Landlock. */
+    public enum Jaula {
+        /** rodar_comando (e a síntese da voz): sem sessão gráfica, sem áudio; TCP só nas portas liberadas. */
+        COMANDO,
+        /** abrir_aplicativo: GPU, Wayland em sandbox e áudio; TCP só nas portas liberadas. */
+        APLICATIVO,
+        /** tocar a voz: só o socket de áudio; sem GPU, sem Wayland e sem nenhuma conexão TCP. */
+        AUDIO
+    }
+
     /**
-     * O prefixo que põe um comando na jaula; o chamador só acrescenta o comando.
-     * app=true: um aplicativo gráfico (GPU, Wayland em sandbox, áudio); false: um comando sem sessão.
+     * Um processo do próprio Ultron (não do modelo) dentro de uma jaula, com o ambiente limpo.
+     * Não pede permissão: quem chama decide o comando, nunca o modelo.
      */
-    List<String> jail(boolean app, Path cwd) throws Blocked, IOException {
+    public ProcessBuilder sandboxed(Jaula j, Path cwd, List<String> cmd) throws IOException {
+        List<String> argv;
+        try {
+            argv = new ArrayList<>(jail(j, cwd));
+        } catch (Blocked e) {
+            throw new IOException(e.getMessage());
+        }
+        argv.addAll(cmd);
+        ProcessBuilder pb = new ProcessBuilder(argv);
+        cleanEnv(pb);
+        return pb;
+    }
+
+    /** O prefixo que põe um comando na jaula; o chamador só acrescenta o comando. */
+    List<String> jail(Jaula j, Path cwd) throws Blocked, IOException {
         if (!Files.isExecutable(cela)) throw new Blocked("sandbox incompleta: falta " + cela + " (rode ./ultron para compilar)");
+        boolean app = j == Jaula.APLICATIVO, audio = j == Jaula.AUDIO;
         boolean hasRuntime = runtime != null && Files.isDirectory(Path.of(runtime));
         List<String> b = new ArrayList<>();
         Path wl = null;
@@ -403,7 +429,7 @@ public final class Gate {
         }
         b.addAll(List.of("bwrap", "--dev-bind", "/", "/", "--unshare-pid", "--proc", "/proc", "--new-session",
                 "--dev", "/dev"));
-        if (!app) b.add("--die-with-parent");
+        if (!app) b.add("--die-with-parent"); // comandos e a voz morrem com o Ultron
         if (app) { // só a GPU, nada de input, hidraw, uinput...
             b.addAll(List.of("--dev-bind-try", "/dev/dri", "/dev/dri"));
             try (Stream<Path> devs = Files.list(Path.of("/dev"))) {
@@ -414,10 +440,8 @@ public final class Gate {
         }
         if (hasRuntime) {
             b.addAll(List.of("--tmpfs", runtime)); // Hyprland, D-Bus, systemd --user, chaveiro, at-spi, a interface
-            if (app) {
-                b.addAll(List.of("--bind", wl.toString(), runtime + "/wayland-0", "--setenv", "WAYLAND_DISPLAY", "wayland-0"));
-                b.addAll(List.of("--bind-try", runtime + "/pulse", runtime + "/pulse")); // áudio
-            }
+            if (app) b.addAll(List.of("--bind", wl.toString(), runtime + "/wayland-0", "--setenv", "WAYLAND_DISPLAY", "wayland-0"));
+            if (app || audio) b.addAll(List.of("--bind-try", runtime + "/pulse", runtime + "/pulse")); // áudio
         }
         for (String v : SESSION_ENV) b.addAll(List.of("--unsetenv", v));
         if (!app) b.addAll(List.of("--unsetenv", "WAYLAND_DISPLAY"));
@@ -440,9 +464,11 @@ public final class Gate {
         }
         // dentro do bwrap (Landlock proíbe mount, então vem depois): só estes sockets por caminho
         b.addAll(List.of("--", cela.toString(), "trancar", "--socket-ok", "/run/systemd/resolve"));
-        if (app && hasRuntime) b.addAll(List.of("--socket-ok", runtime));
-        for (int port : TCP_PORTS) b.addAll(List.of("--tcp-ok", String.valueOf(port)));
-        for (int port : extraTcpPorts) b.addAll(List.of("--tcp-ok", String.valueOf(port)));
+        if ((app || audio) && hasRuntime) b.addAll(List.of("--socket-ok", runtime));
+        if (!audio) { // a jaula do áudio não tem porta TCP nenhuma
+            for (int port : TCP_PORTS) b.addAll(List.of("--tcp-ok", String.valueOf(port)));
+            for (int port : extraTcpPorts) b.addAll(List.of("--tcp-ok", String.valueOf(port)));
+        }
         b.add("--");
         return b;
     }

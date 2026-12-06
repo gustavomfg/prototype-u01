@@ -21,6 +21,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -38,6 +39,7 @@ import ultron.tools.Proposal;
  *   ambiente da interface (nunca em argumentos ou arquivos); as sandboxes têm PIDs isolados e não veem
  *   o /proc dele. Só um cliente autenticado por vez; os outros não recebem nada.
  * - Resposta vale só para o pedido aberto (id). Sem resposta no prazo, painel fechado ou erro: negado.
+ * - Voz ligada/desligada: quem guarda a escolha é o Java; ao conectar, a interface recebe o estado.
  *
  * Sem interface, tudo aqui vira no-op e o terminal segue sozinho.
  */
@@ -67,6 +69,8 @@ public class Mente implements AutoCloseable {
     private final AtomicLong ids = new AtomicLong();
     private volatile long openId = -1;
     private volatile CompletableFuture<Decisao> open;
+    private volatile boolean voice;                     // desligada por padrão
+    private volatile Consumer<Boolean> onVoice = v -> {};
     private Process ui;
 
     private Mente() {
@@ -151,8 +155,15 @@ public class Mente implements AutoCloseable {
                         if (trusted != null || !sameToken(m.path("token").asString(""))) break; // derruba quem errar
                         trusted = c;
                     }
+                    send(c, voiceMessage());
                     if (lastData != null) send(c, lastData);
                     if (last != null) send(c, last);
+                } else if (t.equals("voz") && c == trusted) {
+                    JsonNode on = m.path("ligada"); // só booleanos; o resto é ignorado
+                    if (on.isBoolean() && on.booleanValue() != voice) {
+                        voice = on.booleanValue();
+                        try { onVoice.accept(voice); } catch (Exception ignored) {}
+                    }
                 } else if (t.equals("resposta") && c == trusted) {
                     CompletableFuture<Decisao> f = open;
                     if (f != null && m.path("id").asLong(-2) == openId) {
@@ -180,6 +191,21 @@ public class Mente implements AutoCloseable {
 
     /** Há um painel autenticado para decidir. */
     public boolean ready() { return trusted != null; }
+
+    /** A voz: estado inicial (a escolha lembrada) e quem ouve quando o botão muda. */
+    public void voice(boolean on, Consumer<Boolean> listener) {
+        voice = on;
+        onVoice = listener;
+        SocketChannel c = trusted;
+        if (c != null) send(c, voiceMessage());
+    }
+
+    /** A voz está ligada e há interface (o único lugar com o botão de silenciar). */
+    public boolean voiceOn() { return voice && trusted != null; }
+
+    private String voiceMessage() {
+        return OpenRouter.JSON.createObjectNode().put("t", "voz").put("ligada", voice).toString();
+    }
 
     // ------------------------------------------------------------------ saída
 

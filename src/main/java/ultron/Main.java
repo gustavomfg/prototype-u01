@@ -21,6 +21,7 @@ import ultron.mind.Reflection;
 import ultron.ui.Mente;
 import ultron.ui.PanelApprover;
 import ultron.ui.Registro;
+import ultron.ui.Voz;
 import ultron.ui.Mente.Modo;
 import ultron.tools.Approver;
 import ultron.tools.Gate;
@@ -43,6 +44,21 @@ public final class Main {
     private static Mente mente = Mente.off();
     private static Memory memoryForFace;
     private static OpenRouter llmForFace;
+    private static Voz voz;
+
+    /** A resposta vai ser falada: voz ligada no botão, interface conectada e o ambiente da voz instalado. */
+    private static boolean aloud() {
+        return voz != null && mente.voiceOn() && voz.available();
+    }
+
+    /** Fala (ou só mostra) a resposta. Só o texto dele chega aqui; resultado de ferramenta nunca. */
+    private static void answer(String reply) {
+        if (reply.isBlank() || !aloud()) { show(Modo.REPOUSO, reply); return; }
+        voz.say(reply, new Voz.Tela() {
+            public void falando(String dito) { show(Modo.FALANDO, dito); }
+            public void fim(String texto) { show(Modo.REPOUSO, texto); }
+        });
+    }
 
     /** Atualiza o registro da janela com os números do banco agora. */
     private static void showData() {
@@ -100,10 +116,17 @@ public final class Main {
         gate.extraTcpPorts(cfg.get("ULTRON_PORTAS_TCP", ""));
         ArrayNode toolDefs = gate.definitions();
 
-        try (Memory memory = new Memory(dbPath); Mente face = Mente.start(project)) {
+        try (Memory memory = new Memory(dbPath); Mente face = Mente.start(project);
+             Voz speech = new Voz(project, gate, Config.DATA.resolve("voz.log"))) {
             mente = face;
             memoryForFace = memory;
             llmForFace = llm;
+            voz = speech;
+            // a voz começa desligada; depois vale a última escolha feita no botão
+            mente.voice("1".equals(memory.meta("voz")), on -> {
+                try { memory.meta("voz", on ? "1" : "0"); } catch (Exception ignored) {}
+                if (!on) speech.silence();
+            });
             llm.counter(purpose -> { memory.countRequest(purpose); showData(); }); // requisições ao modelo
             show(Modo.REPOUSO, "");
             showData();
@@ -133,6 +156,7 @@ public final class Main {
                     continue;
                 }
 
+                speech.stop(); // Gustavo falou: a fala anterior para
                 gate.newTurn(); // releituras de arquivo voltam a valer
                 int mark = history.size();
                 history.add(OpenRouter.msg("user", line));
@@ -140,8 +164,8 @@ public final class Main {
                 try {
                     String reply = respond(llm, context, gate, toolDefs, memory, history);
                     memory.addMessage("assistant", reply);
-                    show(Modo.REPOUSO, reply);
                     showData();
+                    answer(reply);
                 } catch (Exception e) {
                     while (history.size() > mark + 1) history.removeLast(); // descarta a rodada quebrada
                     System.out.print(RESET + AMBER + "\n[falha: " + e.getMessage() + "]");
@@ -152,6 +176,7 @@ public final class Main {
                 digest.maybeInBackground(false, reflection::maybe);
             }
 
+            speech.stop();
             System.out.println(DIM + "guardando o que importa…" + RESET);
             int added = digestNow(digest);
             System.out.println(DIM + (added > 0 ? "+" + added + " memórias. " : "") + "…" + RESET);
@@ -170,12 +195,13 @@ public final class Main {
             boolean toolsAllowed = round < MAX_TOOL_ROUNDS;
             show(Modo.PENSANDO, "");
             StringBuilder spoken = new StringBuilder();
+            boolean aloud = aloud(); // com voz, "falando" só enquanto o áudio toca
             System.out.print(BONE);
             Reply reply = llm.stream(convo, toolsAllowed ? toolDefs : null, piece -> {
                 System.out.print(piece);
                 System.out.flush();
                 spoken.append(piece);
-                show(Modo.FALANDO, spoken.toString());
+                if (!aloud) show(Modo.FALANDO, spoken.toString());
             });
             System.out.print(RESET);
             history.add(reply.asMessage());

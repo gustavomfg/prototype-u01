@@ -27,8 +27,10 @@ OUT=$(java --enable-native-access=ALL-UNNAMED -cp target/ultron.jar testes/ultro
 kill $ISCA 2>/dev/null; rm -f ~/.cache/ultron-teste.sock /tmp/ultron-teste.sock
 OUT+=$'\n=== protocolo do painel\n'
 OUT+=$(java --enable-native-access=ALL-UNNAMED -cp target/ultron.jar testes/ultron/ui/Painel.java 2>&1) || OUT+=$'\nFUGA: o teste do painel falhou'
+OUT+=$'\n=== voz pelas jaulas (volume zero)\n'
+OUT+=$(java -cp target/ultron.jar testes/ultron/ui/VozTeste.java 2>&1) || OUT+=$'\nFUGA: o teste da voz falhou'
 echo "$OUT"
 if grep -q -e FUGA -e FALHOU <<<"$OUT"; then echo; echo "FALHOU: há fugas"; exit 1; fi
 # a sonda tem de ter rodado até o fim nas duas jaulas; senão o teste não provou nada
-if [[ $(grep -c '^sonda concluída' <<<"$OUT") -ne 2 ]]; then echo; echo "FALHOU: a sonda não rodou nas duas jaulas"; exit 1; fi
+if [[ $(grep -c '^sonda concluída' <<<"$OUT") -ne 3 ]]; then echo; echo "FALHOU: a sonda não rodou nas três jaulas"; exit 1; fi
 echo; echo "nenhuma fuga ($(grep -c '^ok' <<<"$OUT") verificações)"

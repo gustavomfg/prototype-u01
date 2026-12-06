@@ -91,7 +91,8 @@ print("olá do painel:", "token certo" if hello.get("token") == token else "TOKE
 # o que a interface manda depois do olá: voz ligada/desligada e respostas a pedidos
 import queue, threading
 answers = queue.Queue()
-voice_on = {"v": False}
+voice_on = {"v": os.environ.get("ULTRON_VOZ") == "1"}  # como o Java: o estado vai para a interface depois do olá
+c.sendall((json.dumps({"t": "voz", "ligada": voice_on["v"]}) + "\n").encode())
 def listen():
     for raw in reader:
         try:

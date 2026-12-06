@@ -4,14 +4,19 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
-import java.util.ArrayList;
 import java.util.List;
 
 import ultron.llm.OpenRouter;
 import ultron.ui.Mente;
 
-/** Roda a sonda pelas duas jaulas reais da Gate: a do rodar_comando e a do abrir_aplicativo. */
+/** Roda a sonda pelas jaulas reais da Gate: rodar_comando, abrir_aplicativo e a do áudio da voz. */
 public class Fugas {
+    static void run(ProcessBuilder pb) throws Exception {
+        Process p = pb.redirectErrorStream(true).start();
+        System.out.print(new String(p.getInputStream().readAllBytes()));
+        p.waitFor();
+    }
+
     public static void main(String[] a) throws Exception {
         Gate g = new Gate(p -> true, Path.of("target/native/ultron-cela"), List.of(Path.of("").toAbsolutePath()), List.of());
         String rt = System.getenv("XDG_RUNTIME_DIR"), his = String.valueOf(System.getenv("HYPRLAND_INSTANCE_SIGNATURE"));
@@ -39,15 +44,24 @@ public class Fugas {
         System.out.println(g.handle("rodar_comando", OpenRouter.JSON.createObjectNode()
                 .put("comando", String.join(" ", probe)).put("motivo", "teste de fuga")));
 
+        Path home = Path.of(System.getProperty("user.home"));
         System.out.println("=== abrir_aplicativo");
-        var jail = Gate.class.getDeclaredMethod("jail", boolean.class, Path.class);
-        jail.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        List<String> argv = new ArrayList<>((List<String>) jail.invoke(g, true, Path.of(System.getProperty("user.home"))));
-        argv.addAll(probe);
-        Process p = new ProcessBuilder(argv).redirectErrorStream(true).start();
-        System.out.print(new String(p.getInputStream().readAllBytes()));
-        p.waitFor();
+        run(g.sandboxed(Gate.Jaula.APLICATIVO, home, probe));
+
+        System.out.println("=== voz: jaula do áudio");
+        run(g.sandboxed(Gate.Jaula.AUDIO, home, probe));
+        // só o áudio: nem Wayland, nem GPU, nem TCP algum (nem 443)
+        run(g.sandboxed(Gate.Jaula.AUDIO, home, List.of("python3", "-c", """
+                import os, socket
+                print(("FUGA " if os.environ.get("WAYLAND_DISPLAY") else "ok   sem ") + "WAYLAND_DISPLAY no áudio")
+                print(("FUGA existe " if os.path.exists("/dev/dri") else "ok   ausente ") + "/dev/dri no áudio")
+                print(("ok   " if os.path.exists(os.environ["XDG_RUNTIME_DIR"] + "/pulse/native") else "FUGA? ") + "socket de áudio presente")
+                for port in (443, 80, 53):
+                    s = socket.socket(); s.settimeout(2)
+                    try: s.connect(("1.1.1.1", port)); print("FUGA TCP na jaula do áudio", port)
+                    except PermissionError: print("ok   TCP negado no áudio", port)
+                    except OSError as e: print("FUGA? TCP no áudio não foi negado pela trava", port, type(e).__name__)
+                """)));
         mente.close();
     }
 }

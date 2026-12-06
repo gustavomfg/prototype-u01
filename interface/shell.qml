@@ -29,8 +29,8 @@ ShellRoot {
     property bool armed: false
     readonly property bool asking: request !== null
     property bool windowOpen: Quickshell.env("ULTRON_MENTE_JANELA") === "1"
-    // voz: desligada por padrão; quem fala é o Java (TTS local na sandbox), aqui só se liga e desliga
-    property bool voiceOn: Quickshell.env("ULTRON_VOZ") === "1"
+    // voz: desligada por padrão; quem fala e lembra a escolha é o Java (TTS local na sandbox); aqui só o botão
+    property bool voiceOn: false
     property string notice: ""           // aviso curto no balão (ex.: "voz ligada")
 
     function setVoice(on) {
@@ -121,7 +121,7 @@ ShellRoot {
                 root.linked = true;
                 // o token chega só pelo ambiente deste processo; sem ele, o Java ignora tudo
                 link.write(JSON.stringify({ t: "ola", token: Quickshell.env("ULTRON_TOKEN") ?? "" }) + "\n");
-                link.write(JSON.stringify({ t: "voz", ligada: root.voiceOn }) + "\n");
+                // a escolha da voz é lembrada pelo Java: ele responde com {"t":"voz"} logo depois do olá
                 link.flush();
             } else if (root.linked) Qt.quit(); // o Ultron saiu: a mente apaga junto
         }
@@ -154,6 +154,8 @@ ShellRoot {
             if (root.request && root.request.id === m.id) { root.request = null; root.armed = false; }
         } else if (m.t === "passagem") {
             root.pass = 1; // o Java confirma que um pedido foi permitido (pelo cartão ou pelo terminal)
+        } else if (m.t === "voz") {
+            root.voiceOn = m.ligada === true; // o estado lembrado; sem aviso no balão
         } else if (m.t === "dados") {
             root.data = m;
         } else if (m.t === "estado") {

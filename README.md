@@ -127,20 +127,37 @@ e nós de decisão presos num lacre. O fluxo pressiona a parede; a permissão é
   Com `--filme <pasta>` (ou `ULTRON_MENTE_FILME`), salva quadros a cada 100 ms e monta um GIF por estado.
   `interface/shaders/build.sh` recompila o shader (precisa do `qsb`).
 
-## Voz (etapa 6)
+## Voz
 TTS local, sem rede e sem gastar requisições: Piper com a voz `pt_BR-faber-medium` (a mais grave e natural das
 comparadas), tratada pelo `ffmpeg` do sistema. `voz/falar.py` lê o texto, sintetiza oração a oração com as
 pausas do perfil e aplica tom, graves, brilho, ressonância metálica (pente curto), flanger lento, reverb curto e
 limitador. **Todos os valores ficam em `voz/voz.json`** (perfis A, B e C; `"perfil"` escolhe o que vale).
 `testes/voz-amostras.py <pasta> ["frase"] [--tocar]` gera um WAV de cada perfil para comparar.
 
-**Silenciar:** a voz começa desligada. Liga e desliga no botão "voz" da janela ou com o clique direito no ícone
-(um ponto no canto do ícone indica voz ligada); a interface avisa o Java com `{"t":"voz","ligada":…}`. Na
-demonstração, `testes/interface-demo.py --voz [--perfil X]` sintetiza a fala antes e, com a voz ligada, toca o
-áudio junto com o estado "falando" (o texto aparece no ritmo da fala e o estado só termina com o áudio).
+**Na conversa:** com a voz ligada, cada resposta do Ultron é falada no perfil `"B"` (ressonante). Enquanto ele
+escreve no terminal, a interface fica em "pensando"; "falando" começa quando o áudio começa e termina junto com
+ele, com o texto aparecendo no ritmo da fala. Uma fala nova interrompe a anterior, e uma mensagem sua também.
+Se a síntese ou o áudio falhar, o texto aparece normalmente e o erro vai para `~/.local/share/ultron/voz.log`.
+Sem o `.venv` instalado, nada muda: só texto.
 
-A síntese roda na jaula de comandos (sem sessão, TCP só 80/443/53, projeto só leitura) e o áudio toca na jaula de
-aplicativos, que só libera o `pulse`; as regras de segurança são as mesmas.
+**O que ele fala:** só o texto das respostas dele. Resultado de ferramenta (arquivo lido, saída de comando) nunca
+chega à voz, e mesmo na resposta ficam de fora blocos de código, citações (`>`) e trechos recuados, onde costuma ir
+conteúdo copiado de arquivo; endereços viram "um endereço". Respostas longas: fala até ~1500 caracteres, cortando
+num fim de frase.
+
+**Silenciar:** a voz começa desligada. Liga e desliga no botão "voz" da janela ou com o clique direito no ícone
+(um ponto no canto do ícone indica voz ligada). A escolha fica guardada no banco (`meta`, chave `voz`) e volta na
+próxima vez; ao conectar, o Java manda `{"t":"voz","ligada":…}` para a interface, e o botão manda o mesmo de volta
+(só o cliente com o token muda a escolha, e só com booleano). Desligar no meio de uma fala corta o áudio na hora
+e mostra o texto inteiro. Sem interface não há voz, porque não haveria como silenciar.
+
+**Jaulas:** a síntese (`voz/falar.py`, texto pela entrada padrão) roda na jaula de comandos: sem sessão gráfica,
+TCP só 80/443/53, o projeto só leitura. O áudio (`paplay`) toca numa jaula só de áudio: o socket do `pulse` e
+mais nada, sem GPU, sem Wayland e sem TCP nenhum. Nenhuma regra mudou. `testes/fugas.sh` passa a sonda também
+nessa jaula e roda a voz de ponta a ponta em volume zero (`testes/ultron/ui/VozTeste.java`).
+
+Na demonstração, `testes/interface-demo.py --voz [--perfil X]` sintetiza a fala antes e, com a voz ligada
+(`ULTRON_VOZ=1` começa ligada), toca o áudio junto com o estado "falando".
 
 ### O que baixar (nada vai para o sistema: tudo fica na pasta do projeto, fora do git)
 O ambiente Python fica em `.venv/` e os modelos em `voz/modelos/` (os dois no `.gitignore`):

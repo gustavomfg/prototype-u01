@@ -75,15 +75,28 @@ public class Painel {
         Thread.sleep(100);
         check(!mente.ready() && reader(wrong).readLine() == null, "token errado: conexão derrubada");
 
+        // a voz: a escolha lembrada vai para o painel logo depois do olá
+        java.util.List<Boolean> changes = new java.util.concurrent.CopyOnWriteArrayList<>();
+        mente.voice(true, changes::add);
+        say(anon, "{\"t\":\"voz\",\"ligada\":false}");
+        Thread.sleep(100);
+        check(changes.isEmpty(), "cliente sem token não liga nem desliga a voz");
+
         SocketChannel panel = connect();
         say(panel, "{\"t\":\"ola\",\"token\":\"" + token + "\"}");
         waitFor(mente::ready);
         check(mente.ready(), "token certo: painel autenticado");
+        BufferedReader in = reader(panel);
+        check(in.readLine().equals("{\"t\":\"voz\",\"ligada\":true}"), "depois do olá o painel recebe a voz lembrada");
+        check(mente.voiceOn(), "voz ligada com painel conectado");
+        say(panel, "{\"t\":\"voz\",\"ligada\":\"nao\"}");
+        say(panel, "{\"t\":\"voz\",\"ligada\":false}");
+        waitFor(() -> !changes.isEmpty());
+        check(changes.equals(java.util.List.of(false)) && !mente.voiceOn(), "o botão do painel desliga a voz (só booleano vale)");
         SocketChannel second = connect();
         say(second, "{\"t\":\"ola\",\"token\":\"" + token + "\"}");
         check(reader(second).readLine() == null, "segundo painel com o mesmo token é recusado");
 
-        BufferedReader in = reader(panel);
         // permitido
         var f1 = CompletableFuture.supplyAsync(() -> mente.ask(P, Duration.ofSeconds(5)));
         long id = pedido(in);
@@ -117,6 +130,8 @@ public class Painel {
         check(f6.get() == Mente.Decisao.FECHOU, "painel fechou no meio: negado");
         waitFor(() -> !mente.ready());
         check(!mente.ready(), "depois de fechar, ninguém está autenticado");
+        mente.voice(true, v -> {});
+        check(!mente.voiceOn(), "sem painel não há voz (não haveria como silenciar)");
 
         anon.close();
         mente.close();
