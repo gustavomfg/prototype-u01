@@ -6,3 +6,8 @@ target/
 # voz (etapa 6): ambiente Python e modelos baixados, ver README
 .venv/
 voz/modelos/
+
+# demonstração do mascote (testes/mascote-demo.py): fotos e filmes gerados
+mascote/demo/
+__pycache__/
+*.blend1
