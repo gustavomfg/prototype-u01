@@ -109,7 +109,7 @@ public class Painel {
         long id = pedido(in);
         say(panel, "{\"t\":\"resposta\",\"id\":" + id + ",\"permitir\":true}");
         check(f1.get() == Mente.Decisao.PERMITIDO, "Permitir no painel: permitido");
-        check(next(in, "fim_pedido").contains("\"permitido\":true"), "o fim do pedido diz que passou (a Marota reage com \"permitido\")");
+        check(next(in, "fim_pedido").contains("\"permitido\":true"), "o fim do pedido diz que passou (a janela reage com \"permitido\")");
         // negado
         var f2 = CompletableFuture.supplyAsync(() -> mente.ask(P, Duration.ofSeconds(5)));
         id = pedido(in);

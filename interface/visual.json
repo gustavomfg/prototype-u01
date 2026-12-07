@@ -1,5 +1,5 @@
 {
-  "_leia": "Configuração visual da janela de conversa. Recarrega sozinha ao salvar. O mascote (geometria, cores, tempos das transições, piscada e respiração) fica em mascote.json.",
+  "_leia": "Configuração visual da janela de conversa. Recarrega sozinha ao salvar.",
   "_conversa": "'veu' é o quanto o fundo escurece atrás do texto (0 a 1); 'gaveta_s' é quanto a gaveta do registro leva para abrir.",
   "conversa": {
     "veu": 0.62,

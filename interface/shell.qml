@@ -1,15 +1,11 @@
 //@ pragma AppId ultron
-// Ultron · a Marota
-//
-// A Marota (Mascote.qml): uma carinha de grafite com olhos, sobrancelha e boca em âmbar. O app só passa as
-// entradas (estado, reação a um pedido, nível da voz); as transições, a piscada e a respiração são dela.
+// Ultron · o overlay
 //
 // Dois modos:
-// - o ícone (a Marota, 88×88, no canto, camada Top, sem teclado), com balão curto quando a janela está fechada;
+// - o ícone (um anel, 88×88, no canto, camada Top, sem teclado), com balão curto quando a janela está fechada;
 // - a janela de conversa (app-id "ultron", tamanho fixo: o Hyprland a deixa flutuante e centralizada
-//   sozinho): a conversa em primeiro plano, a Marota no canto, o campo de texto embaixo e o
-//   registro numa gaveta lateral.
-// Geometria, cores e tempos do mascote em mascote.json; o resto do ritmo da janela em visual.json.
+//   sozinho): o HUD (Hud.qml, hud.json); com ULTRON_HUD=0, a janela anterior (a conversa em primeiro plano,
+//   o campo de texto embaixo e o registro numa gaveta lateral; ritmo em visual.json).
 //
 // Segurança:
 // - token só pelo ambiente; nada que o Ultron executa alcança o socket;
@@ -62,15 +58,17 @@ ShellRoot {
     }
     Timer { id: noticeHide; interval: 1800; onTriggered: root.notice = "" }
 
-    // ---------------------------------------------------------------- o que a Marota recebe
-    // Só entradas: o mascote (Mascote.qml) decide sozinho as transições, a piscada e a respiração.
-    readonly property string face: root.asking ? "pedindo" : root.mode
+    // ---------------------------------------------------------------- reação e voz (o HUD usa)
     property string verdict: ""          // permitido | negado: a reação ao fim de um pedido
+    // o ícone mostra a reação só por um instante (o HUD tem o próprio relógio para isso)
+    readonly property string flashVerdict: verdictShow.running ? verdict : ""
+    onVerdictChanged: if (verdict !== "") verdictShow.restart()
+    Timer { id: verdictShow; interval: 1800 }
     property bool allowed: false         // passagem recebida (o fim_pedido do Java já traz "permitido")
     property real voiceLevel: 0          // nível da voz agora, tocado do envelope que o Java manda
 
     // A voz: o Java manda o envelope da fala inteira ({"t":"voz_envelope","passo_ms":40,"niveis":[...]}),
-    // e ele é tocado aqui no relógio, para a boca acompanhar o áudio. São só números entre 0 e 1.
+    // e ele é tocado aqui no relógio, para a onda do HUD acompanhar o áudio. São só números entre 0 e 1.
     property var envelope: []
     property real envelopeStep: 40
     property real envelopeStart: 0
@@ -80,7 +78,7 @@ ShellRoot {
         repeat: true
         onTriggered: {
             const i = Math.floor((Date.now() - root.envelopeStart) / root.envelopeStep);
-            // fora de "falando" o mascote ignora o nível; a fala interrompida para quando chegar outra
+            // fora de "falando" o HUD ignora o nível; a fala interrompida para quando chegar outra
             if (i >= root.envelope.length) { root.voiceLevel = 0; stop(); return; }
             root.voiceLevel = root.envelope[i];
         }
@@ -234,7 +232,7 @@ ShellRoot {
             chat.clear();
         } else if (m.t === "estado") {
             if (m.modo === "falando" || (m.modo === "repouso" && m.fala !== "")) balloonHide.restart();
-            // fora de "falando" não há áudio: a onda e a boca param na hora (fala interrompida ou terminada)
+            // fora de "falando" não há áudio: a onda para na hora (fala interrompida ou terminada)
             if (m.modo !== "falando") root.quiet();
             root.mode = String(m.modo);
             root.line = String(m.fala ?? "");
@@ -515,12 +513,29 @@ ShellRoot {
                 width: 440
             }
 
-            // o ícone: a Marota, com o corpo e a sombra vindos do Blender e o rosto desenhado ao vivo
+            // o ícone: um anel (o buraco negro do HUD, em miniatura e parado); a cor diz o estado:
+            // âmbar pedindo (com o cartão ao lado), verde/vermelho por um instante no fim de um pedido
             Item {
                 id: icon
                 width: 88; height: 88
                 anchors { right: parent.right; bottom: parent.bottom; rightMargin: 8; bottomMargin: 8 }
-                Mascote { anchors.fill: parent; estado: root.face; reacao: root.verdict; nivel: root.voiceLevel }
+                readonly property color tom: root.asking ? root.amber : root.flashVerdict === "permitido" ? "#6fcf7a"
+                    : root.flashVerdict === "negado" ? "#ff2b3a" : "#e8353a"
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 62; height: 62; radius: 31
+                    color: "#0b0c0e"
+                    border.width: 1
+                    border.color: "#3a3e45"
+                }
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 40; height: 40; radius: 20
+                    color: "#050506"
+                    border.width: 3
+                    border.color: icon.tom
+                    opacity: root.mode === "repouso" && !root.asking && root.flashVerdict === "" ? 0.7 : 1
+                }
                 // esquerdo: abre e fecha a janela; direito: liga e desliga a voz
                 MouseArea {
                     anchors.fill: parent
@@ -613,15 +628,6 @@ ShellRoot {
                     GradientStop { position: 0.84; color: Qt.rgba(0.024, 0.027, 0.04, root.visual.conversa.veu) }
                     GradientStop { position: 1.0; color: "transparent" }
                 }
-            }
-
-            // a Marota, no canto de baixo à esquerda, fora da coluna da conversa (some com a gaveta aberta)
-            Mascote {
-                width: 120; height: 120
-                anchors { left: parent.left; bottom: parent.bottom; leftMargin: 26; bottomMargin: 22 }
-                visible: !root.drawerOpen && bigFace.colX > 150
-                ativo: big.visible
-                estado: root.face; reacao: root.verdict; nivel: root.voiceLevel
             }
 
             // ---------------------------------------------------------- topo: nome, estado e controles

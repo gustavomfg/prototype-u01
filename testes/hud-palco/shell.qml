@@ -100,7 +100,7 @@ ShellRoot {
                 msg("evento", "✓ rodar_comando ls -la ~/Documentos/projetos → 4 pastas");
                 acao("14:06", "rodar_comando ls -la", "permitida");
             }],
-            [20.6, () => falar("Pronto: ultron, marota, notas e site. Quer que eu abra alguma?")],
+            [20.6, () => falar("Pronto: ultron, notas e site. Quer que eu abra alguma?")],
             [23.8, () => { hud.estado = "repouso"; msg("voce", "Abre o Firefox."); }],
             [24.5, () => {
                 hud.estado = "pedindo";

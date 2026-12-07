@@ -36,7 +36,7 @@ public final class Voz implements AutoCloseable {
         void falando(String dito);
         /** Acabou (ou falhou, ou foi silenciada): o texto inteiro. */
         void fim(String texto);
-        /** O áudio começou: o nível dele (0 a 1) a cada passoMs, a fala inteira, para a boca da Marota. */
+        /** O áudio começou: o nível dele (0 a 1) a cada passoMs, a fala inteira, para a onda do HUD. */
         default void envelope(int passoMs, double[] niveis) {}
     }
 
@@ -129,7 +129,7 @@ public final class Voz implements AutoCloseable {
             try {
                 levels = envelope(wav, PASSO_MS);
             } catch (Exception e) {
-                levels = new double[0]; // sem envelope a boca só fica parada; a fala segue
+                levels = new double[0]; // sem envelope a onda só fica parada; a fala segue
                 note("envelope: " + e.getMessage());
             }
 
@@ -209,8 +209,8 @@ public final class Voz implements AutoCloseable {
     }
 
     /**
-     * O nível do áudio a cada passoMs: RMS da janela, normalizado pelo pico da fala (com folga, para a boca
-     * abrir de verdade nas sílabas fortes) e arredondado em 2 casas. Só números: é o que vai para a tela.
+     * O nível do áudio a cada passoMs: RMS da janela, normalizado pelo pico da fala (com folga, para a onda
+     * subir de verdade nas sílabas fortes) e arredondado em 2 casas. Só números: é o que vai para a tela.
      */
     public static double[] envelope(Path wav, int passoMs) throws IOException, javax.sound.sampled.UnsupportedAudioFileException {
         try (var src = AudioSystem.getAudioInputStream(wav.toFile())) {

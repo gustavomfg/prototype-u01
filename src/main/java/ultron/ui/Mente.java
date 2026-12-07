@@ -320,7 +320,7 @@ public class Mente implements AutoCloseable {
         if (c != null) send(c, lastData);
     }
 
-    /** A voz começou a tocar: o nível do áudio da fala inteira, para a boca da Marota acompanhar. */
+    /** A voz começou a tocar: o nível do áudio da fala inteira, para a onda do HUD acompanhar. */
     public void voiceEnvelope(int passoMs, double[] niveis) {
         SocketChannel c = trusted;
         if (c == null) return;
@@ -364,7 +364,7 @@ public class Mente implements AutoCloseable {
             open = null;
         }
         SocketChannel now = trusted;
-        // o fim do pedido já diz como acabou: é por ele que a Marota escolhe entre "permitido" e "negado"
+        // o fim do pedido já diz como acabou: é por ele que a janela escolhe entre "permitido" e "negado"
         if (now != null) send(now, OpenRouter.JSON.createObjectNode().put("t", "fim_pedido").put("id", id)
                 .put("permitido", d == Decisao.PERMITIDO).toString());
         return d;

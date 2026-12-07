@@ -7,10 +7,7 @@ target/
 .venv/
 voz/modelos/
 
-# demonstração do mascote (testes/mascote-demo.py): fotos e filmes gerados
-mascote/demo/
 __pycache__/
-*.blend1
 
 # demonstração do HUD (testes/hud-demo.py): fotos, GIFs e filme gerados
 interface/demo/

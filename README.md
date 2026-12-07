@@ -12,7 +12,7 @@ Dependências: Jackson 3 (JSON) e sqlite-jdbc.
    ULTRON_PORTAS_TCP=3000 5173       # opcional: portas TCP a mais para a sandbox
    ```
 2. `./ultron` (recompila sozinho quando o código muda). Com Wayland, a janela de conversa abre junto
-   (clique na Marota no canto) e dá para conversar só por ela; o terminal fica como reserva.
+   (clique no anel no canto) e dá para conversar só por ela; o terminal fica como reserva.
 
 Comandos (no terminal ou no campo da janela): `/sair`, `/memoria`, `/lembrar`, `/esquecer <n>`, `/refletir`, `/reflexoes [n]`,
 `/reverter <n>`, `/limpar`, `/modelo <id>`.
@@ -89,39 +89,13 @@ Efeitos colaterais esperados: comandos do Ultron não usam `ssh`/`gpg`, `git pus
 apps abertos por ele não usam D-Bus (sem notificações, sem falar com uma instância já aberta do mesmo app),
 não rodam em X11 e apps Flatpak não abrem (o bwrap aninhado é barrado).
 
-## A Mente na tela: a Marota
-`interface/shell.qml` (Quickshell) com o mascote em `interface/Mascote.qml`. A Marota é uma carinha de
-grafite, redonda e levemente achatada, com olhos, uma sobrancelha só e um sorriso de lado em âmbar. Tem volume de plástico fosco,
-sombra macia e uma respiração lenta. Fica ancorada no canto e não anda pela tela.
+## A Mente na tela
+`interface/shell.qml` (Quickshell): um ícone no canto e a janela de conversa, que é o HUD (`interface/Hud.qml`,
+descrito mais abaixo). Com `ULTRON_HUD=0`, a janela anterior, descrita aqui.
+- **`interface/visual.json`:** o véu atrás do texto e o tempo da gaveta (só a janela anterior).
 
-![As seis expressões da Marota](mascote/figma/expressoes.png)
-
-- **Estados:**
-  - repouso: olhos semicerrados, boca mínima;
-  - pensando: olhar para cima e de lado, boca ondulada;
-  - falando: a boca abre e fecha com o nível da voz;
-  - pedindo: olhos grandes, sobrancelha alta, boca em "o" redondo, anel âmbar em volta;
-  - permitido: sorriso curto e piscada;
-  - negado: sobrancelha franzida, boca para baixo, olhar desviado.
-
-  "permitido" e "negado" são reações: duram 1,8 s e voltam sozinhas ao estado de fundo.
-- **Só entradas:** o app passa o estado, a reação ao fim de um pedido e o nível da voz. O mascote cuida do
-  resto: cada traço chega ao alvo em ~0,8 s, pisca sozinho em intervalos sorteados e respira sem parar. O app
-  nunca anima direto.
-- **Camadas** (o QtQuick3D não está instalado):
-  - o corpo é um PNG renderizado no Blender, transparente e com sombra;
-  - o anel âmbar do pedido é desenhado ao vivo, em âmbar puro, e entra em fade;
-  - olhos, sobrancelha e boca são desenhados ao vivo (QtQuick.Shapes) com as mesmas fórmulas do desenho, com
-    brilho âmbar e gotas de vidro.
-- **`interface/mascote.json`:** geometria, cores, as 6 expressões e os tempos (transição, reação, piscada,
-  respiração, suavização da boca). Recarrega ao salvar.
-- **`interface/visual.json`:** o véu atrás do texto e o tempo da gaveta.
-- **Arte e como regenerar:** em `mascote/` (SVG, Figma, `.blend`, renders), ver
-  [mascote/README.md](mascote/README.md).
-
-### A janela de conversa
-A conversa em primeiro plano, com a Marota (120 px) no canto de baixo à esquerda, fora da coluna de texto.
-Ela some enquanto a gaveta está aberta.
+### A janela de conversa (a anterior, com `ULTRON_HUD=0`)
+A conversa em primeiro plano, centralizada.
 - **Topo:** nome, o estado (em repouso, pensando, falando, aguardando você) e três controles: voz, registro e
   "×".
 - **Conversa:** histórico rolável; as suas falas à direita, as dele à esquerda com um fio que fica aceso
@@ -142,7 +116,8 @@ Ela some enquanto a gaveta está aberta.
   "reverter", "lembrar agora", "refletir", "limpar conversa" e "encerrar o Ultron". O que apaga ou encerra
   pede um segundo clique ("apagar?", "voltar?", "encerrar?"). Todos os controles mandam o mesmo texto que você
   digitaria (`/esquecer 3`, `/lembrar`...), pelo mesmo caminho do campo.
-- **O ícone:** a Marota com 88×88 no canto inferior direito; no pedido, ganha o anel âmbar.
+- **O ícone:** um anel escuro de 88×88 no canto inferior direito (o buraco negro do HUD em miniatura, parado):
+  vermelho em repouso, âmbar com pedido aberto, verde ou vermelho vivo por 1,8 s no fim de um pedido.
   Clique esquerdo abre e fecha a janela; direito liga e desliga a voz. É uma camada `Top` sem teclado
   (`keyboardFocus: None`): não rouba foco e fica abaixo de janelas em tela cheia; só com um pedido aberto e a
   janela fechada ela sobe para `Overlay`. Isso eu não testei com uma janela em tela cheia.
@@ -165,8 +140,9 @@ Uma janela de painel de controle, 1200×760, mesma classe `ultron`, em dois tema
 `testes/hud-demo.py`. Tudo original, nada copiado de outro projeto.
 - **Topo:** ULTRON, estado (REPOUSO, PENSANDO, FALANDO, PEDINDO; PERMITIDO/NEGADO por um instante), CPU e RAM
   do sistema (de `/proc/stat` e `/proc/meminfo`, só leitura, uma vez por segundo), tempo ligado, relógio e ×.
-- **Esquerda:** o lugar da Marota (120 px, vazio por enquanto), requisições de hoje (x/50, com barra), voz
-  (clique liga e desliga; forma de onda do `voz_envelope`) e o modelo.
+- **Esquerda:** o estado do Ultron em destaque (grande, na cor do papel, com ✓/✕ no fim de um pedido e uma
+  linha do que está acontecendo), requisições de hoje (x/50, com barra), voz (clique liga e desliga; forma de
+  onda grande do `voz_envelope`) e o modelo.
 - **Centro:** a conversa em mono, com prefixos discretos (`você ›`, `ultron ›`, `ação ›`, `sistema ›`) e a
   resposta em streaming. Com pedido aberto, a conversa recua e o cartão vira o painel central.
 - **Direita, CONTENÇÃO:** jaulas (comando, aplicativo, áudio), o indicador do pedido (nenhum, aguardando com
@@ -256,14 +232,12 @@ hl.window_rule({
 - Só a demonstração liga `ULTRON_MENTE_TESTE=1`, que deixa ela digitar no campo pelo mesmo caminho do Enter;
   o Java nunca define essa variável, e sem ela a mensagem `teste` é ignorada.
 - `--filme <pasta>` (ou `ULTRON_MENTE_FILME`) salva quadros a cada 100 ms e monta um GIF por estado. A
-  demonstração manda um envelope de voz de mentira enquanto "fala", para a boca da Marota mexer.
-- `testes/fugas.sh` também roda `testes/ultron/ui/Conversa.java` (34 verificações): o teto da linha (16 KB,
+  demonstração manda um envelope de voz de mentira enquanto "fala", para a onda de voz mexer.
+- `testes/fugas.sh` também roda `testes/ultron/ui/Conversa.java` (39 verificações): o teto da linha (16 KB,
   1 MB sem cair), só a conexão autenticada conversa, mensagem do chat nunca resolve pedido (nem "sim", nem um
   `resposta` dentro do texto), a fila em ordem, a resposta do terminal que não entra na fila, a queda da
   janela (pedido negado, aviso uma vez só, conversa e pedidos seguem no terminal, histórico preservado) e o
   fim quando não sobra terminal nem janela.
-- `testes/mascote-demo.py <pasta>`: as 6 expressões numa foto, o ciclo de estados em `ciclo.mp4` e `ciclo.gif`
-  (fora da tela, em tempo simulado), e a CPU da Marota parada contra uma janela vazia. `--cpu` só mede.
 
 ### Como está ligado ao Java
 - **Instância separada** (`qs -p interface`): não mexe no noctalia nem no `hyprland.lua`. O `./ultron` abre a
@@ -279,10 +253,10 @@ hl.window_rule({
   `/sair` funciona dos dois lados.
 - **Protocolo:** `$XDG_RUNTIME_DIR/ultron/mente.sock` (pasta 0700, socket 0600), JSON por linha: `ola`
   (token), `estado`, `dados`, `pedido`, `resposta`, `fim_pedido`, `passagem`, `voz`. O `fim_pedido` traz
-  `"permitido": true|false`, e é por ele que a Marota escolhe a reação ("permitido" ou "negado"). Com a voz
+  `"permitido": true|false`, e é por ele que a janela escolhe a reação ("permitido" ou "negado"). Com a voz
   ligada, quando o áudio começa o Java manda `voz_envelope` (`{"passo_ms":40,"niveis":[0..1,…]}`): o RMS do
-  WAV a cada 40 ms, normalizado pelo pico da fala. A interface toca esses números no próprio relógio, e a boca
-  abre e fecha com o áudio. São só números; se o cálculo falhar, a fala segue e a boca fica parada. A conversa na janela
+  WAV a cada 40 ms, normalizado pelo pico da fala. A interface toca esses números no próprio relógio, e a onda
+  de voz do HUD acompanha o áudio. São só números; se o cálculo falhar, a fala segue e a onda fica parada. A conversa na janela
   usa `msg` (`quem`: voce, ultron, sistema, evento; `vivo` enquanto chega), `trecho`, `fim_msg`, `historico`
   (enviado logo depois do `ola`) e `limpar`, do Java, e `mensagem` (`texto`, até 8000 caracteres), da janela.
   Uma linha vinda da janela pode ter até 16 KB; acima disso é descartada sem ser guardada, a janela recebe
@@ -292,9 +266,7 @@ hl.window_rule({
   vale só para o pedido aberto. Sem resposta em 60 s, interface fechada, erro ou resposta malformada: negado.
   Nada que o Ultron executa alcança o socket (runtime vazio + Landlock), lê o token (PIDs isolados) ou clica
   (sem `uinput`, sem Wayland nos comandos, sem mouse/teclado virtual nos apps).
-- **Custo:** a Marota redesenha o rosto só quando ele muda (transição, piscada, fala); parada, só a
-  respiração (um transform) avança, a 10 Hz. Medido em repouso, em % de um núcleo: ~1,6% só com o ícone,
-  ~1,9% com a janela aberta e ~1,4% com a gaveta aberta.
+- **Custo:** o ícone é parado (só muda de cor); a janela, ver o desempenho do HUD.
 
 ## Voz
 TTS local, sem rede e sem gastar requisições: Piper com a voz `pt_BR-faber-medium` (a mais grave e natural das

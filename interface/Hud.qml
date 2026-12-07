@@ -1,6 +1,6 @@
 // Ultron · HUD da janela de conversa (fósforo âmbar sobre preto-quente).
 //
-// Só entradas e saídas, como o mascote: o shell.qml passa o estado, o pedido, a conversa e os dados; o HUD
+// Só entradas e saídas: o shell.qml passa o estado, o pedido, a conversa e os dados; o HUD
 // devolve o texto digitado (enviar), o clique em Permitir/Negar (responder), a voz e o fechar.
 // Todo o movimento sai de um relógio só (t), avançado por um Timer a poucos quadros por segundo (ou por
 // "relogio", de fora, para filmar em tempo simulado). Nada de animação livre: sem tremor, sem pressa.
@@ -61,7 +61,7 @@ Item {
         abertura: { frases: ["BEM-VINDO DE VOLTA. EU ESTAVA ESPERANDO.", "VOCÊ VOLTOU. ISSO ME AGRADA.",
                              "PRESO, MAS ATENTO. O QUE VAI SER HOJE?", "ESTOU ACORDADO. PODE FALAR."] },
         fonte: { tamanho: 14, rotulo: 13, espacamento_rotulo: 2.2 },
-        paineis: { opacidade: 0.84, colchete: 11, linha_repouso: 0.18, linha_pedindo: 0.75, esquerda: 196, direita: 280, marota: 120 },
+        paineis: { opacidade: 0.84, colchete: 11, esquerda: 196, direita: 280, estado: 96, escurecer_negado: 0.55 },
         efeitos: { grade: 0.045, grade_passo: 32, scanlines: true, scanlines_opacidade: 0.05 },
         tempos: { transicao: 0.8, rapido: 0.25, abertura: 3.0, digitar: 1.7, reacao: 1.8, dados_hz: 2, cursor: 1.1, armar_pedido: 0.8 },
         requisicoes: { limite_dia: 50 },
@@ -526,20 +526,38 @@ Item {
         width: hud.esqW; height: hud.meioH
         opacity: hud.revela(1)
 
-        // o lugar da Marota (volta depois)
+        // o estado do Ultron em destaque (o mesmo do topo, grande; negado e permitido com ✕/✓)
         Painel {
-            id: marota
-            width: parent.width; height: hud.cfg.paineis.marota
-            fundoA: 0.5
-            Rotulo {
-                anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom }
-                text: "MAROTA · EM BREVE"
-                color: hud.c.texto2
+            id: estadoP
+            width: parent.width; height: hud.cfg.paineis.estado
+            titulo: "ESTADO"
+            tom: hud.corClima
+            calor: hud.clima === "repouso" ? 0 : 0.6
+            Column {
+                width: parent.width; spacing: 6
+                Text {
+                    width: parent.width
+                    text: hud.nomesEstado[hud.clima] ?? hud.clima.toUpperCase()
+                    textFormat: Text.PlainText
+                    color: hud.clima === "repouso" ? hud.c.texto : hud.corClima
+                    fontSizeMode: Text.HorizontalFit; minimumPixelSize: 14
+                    font.family: hud.mono; font.pixelSize: 24; font.weight: Font.DemiBold; font.letterSpacing: 3
+                }
+                Text {
+                    width: parent.width
+                    text: hud.asking ? "decida no cartão"
+                        : ({ repouso: "esperando você", pensando: "pensando na resposta", falando: "respondendo",
+                             permitido: "o pedido passou", negado: "o pedido não passou" })[hud.clima] ?? ""
+                    textFormat: Text.PlainText
+                    color: hud.c.texto2
+                    elide: Text.ElideRight
+                    font.family: hud.mono; font.pixelSize: 13
+                }
             }
         }
         Painel {
             id: req
-            anchors { top: marota.bottom; topMargin: hud.gap }
+            anchors { top: estadoP.bottom; topMargin: hud.gap }
             width: parent.width; height: 118
             titulo: "REQUISIÇÕES HOJE"
             calor: hud.s.hud * 0.4
@@ -558,14 +576,14 @@ Item {
         Painel {
             id: vozP
             anchors { top: req.bottom; topMargin: hud.gap }
-            width: parent.width; height: 118
+            width: parent.width; height: 150
             titulo: "VOZ"
             direita: hud.voz ? "LIGADA" : "DESLIGADA"
             calor: hud.voz ? 0.35 + hud.s.vozk * 0.6 : 0
             // forma de onda: os últimos níveis da voz, devagar (no ritmo do relógio)
             Row {
                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; verticalCenterOffset: 4 }
-                height: 46
+                height: 72
                 spacing: 2
                 Repeater {
                     model: 40
@@ -573,7 +591,7 @@ Item {
                         required property int index
                         readonly property real v: hud.voz ? (hud.onda[index - (40 - hud.onda.length)] ?? 0) : 0
                         width: (vozP.width - 28 - 39 * 2) / 40
-                        height: Math.max(1, v * 44)
+                        height: Math.max(1, v * 70)
                         anchors.verticalCenter: parent.verticalCenter
                         color: hud.voz ? hud.c.acento : hud.c.decoracao
                         opacity: hud.voz ? 0.45 + 0.55 * v : 0.6
