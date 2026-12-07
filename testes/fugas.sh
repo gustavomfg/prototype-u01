@@ -27,6 +27,8 @@ OUT=$(java --enable-native-access=ALL-UNNAMED -cp target/ultron.jar testes/ultro
 kill $ISCA 2>/dev/null; rm -f ~/.cache/ultron-teste.sock /tmp/ultron-teste.sock
 OUT+=$'\n=== protocolo do painel\n'
 OUT+=$(java --enable-native-access=ALL-UNNAMED -cp target/ultron.jar testes/ultron/ui/Painel.java 2>&1) || OUT+=$'\nFUGA: o teste do painel falhou'
+OUT+=$'\n=== conversa pela janela (fila, teto da linha, reserva do terminal)\n'
+OUT+=$(java -cp target/ultron.jar testes/ultron/ui/Conversa.java 2>&1) || OUT+=$'\nFUGA: o teste da conversa falhou'
 OUT+=$'\n=== voz pelas jaulas (volume zero)\n'
 OUT+=$(java -cp target/ultron.jar testes/ultron/ui/VozTeste.java 2>&1) || OUT+=$'\nFUGA: o teste da voz falhou'
 echo "$OUT"

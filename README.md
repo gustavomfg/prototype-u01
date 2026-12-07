@@ -11,9 +11,10 @@ Dependências: Jackson 3 (JSON) e sqlite-jdbc.
    ULTRON_DB=/outro/caminho.db       # opcional
    ULTRON_PORTAS_TCP=3000 5173       # opcional: portas TCP a mais para a sandbox
    ```
-2. `./ultron` (recompila sozinho quando o código muda)
+2. `./ultron` (recompila sozinho quando o código muda). Com Wayland, a janela de conversa abre junto
+   (clique na Marota no canto) e dá para conversar só por ela; o terminal fica como reserva.
 
-Comandos: `/sair`, `/memoria`, `/lembrar`, `/esquecer <n>`, `/refletir`, `/reflexoes [n]`,
+Comandos (no terminal ou no campo da janela): `/sair`, `/memoria`, `/lembrar`, `/esquecer <n>`, `/refletir`, `/reflexoes [n]`,
 `/reverter <n>`, `/limpar`, `/modelo <id>`.
 
 ## Memória
@@ -118,7 +119,7 @@ sombra macia e uma respiração lenta. Fica ancorada no canto e não anda pela t
 - **Arte e como regenerar:** em `mascote/` (SVG, Figma, `.blend`, renders), ver
   [mascote/README.md](mascote/README.md).
 
-### A janela de conversa (em demonstração; ainda não ligada ao Java)
+### A janela de conversa
 A conversa em primeiro plano, com a Marota (120 px) no canto de baixo à esquerda, fora da coluna de texto.
 Ela some enquanto a gaveta está aberta.
 - **Topo:** nome, o estado (em repouso, pensando, falando, aguardando você) e três controles: voz, registro e
@@ -127,7 +128,13 @@ Ela some enquanto a gaveta está aberta.
   enquanto a resposta chega em streaming (com cursor); ações de ferramenta em linha fina (▲ feita, ▽ negada);
   saídas de comando (`/memoria`, `/reflexoes`) em bloco monoespaçado; "pensando ·" enquanto ele pensa.
 - **Campo de texto embaixo:** Enter envia, Shift+Enter quebra a linha, `/` mostra os comandos com descrição
-  (clique ou Tab completa), Esc fecha a janela. Máximo de 8000 caracteres por mensagem.
+  (clique ou Tab completa), Esc fecha a janela. Máximo de 8000 caracteres por mensagem (e 16 KB na linha).
+  Com um pedido aberto, a janela abre sem foco no campo: ele só recebe o teclado se você clicar nele.
+- **Ligada ao Java:** o que você digita entra no mesmo turno da conversa do terminal (Gate, Policy, jaulas,
+  contador de requisições e memória iguais). A resposta chega em streaming, as ações aparecem como eventos e
+  a saída dos comandos vem num bloco só. Mensagem mandada enquanto ele pensa aparece na hora e entra numa
+  fila: é respondida depois, na ordem. Ao abrir, a janela recebe o histórico (o fim da conversa anterior e o
+  que já foi dito nesta). O botão de voz vale como antes, lembrado no banco.
 - **Pedido de permissão:** com a janela aberta, o cartão aparece sobre a conversa, logo acima do campo; com
   ela fechada, sobre o ícone, como antes. Os dois têm o motivo, o comando ou caminho completo, Permitir e Negar.
 - **Registro numa gaveta** (botão do meio no topo): hoje (falas, permitidas, negadas), requisições ao modelo,
@@ -140,8 +147,9 @@ Ela some enquanto a gaveta está aberta.
   (`keyboardFocus: None`): não rouba foco e fica abaixo de janelas em tela cheia; só com um pedido aberto e a
   janela fechada ela sobe para `Overlay`. Isso eu não testei com uma janela em tela cheia.
 
-**Segurança do campo de texto:** o campo só produz `{"t":"mensagem","texto":…}`; a única saída que responde a
-pedido é o clique no cartão (só mouse, armado em 0,8 s, com o token). Texto que vem do modelo, de arquivos ou de
+**Segurança do campo de texto:** o campo só produz `{"t":"mensagem","texto":…}`, e no Java a mensagem só vai
+para a fila da conversa: não há caminho dela até o pedido aberto. A única saída que responde a pedido é o
+clique no cartão (só mouse, armado em 0,8 s, com o token). Só a conexão autenticada pode mandar mensagem. Texto que vem do modelo, de arquivos ou de
 comandos é mostrado como texto puro (`PlainText`, inclusive nos números da gaveta): nada vira HTML, link ou ação.
 O roteiro da demonstração confere isso:
 - com um pedido aberto e armado, digitar e dar Enter em `{"t":"resposta","id":…,"permitir":true}`,
@@ -155,7 +163,7 @@ Testado no Hyprland 0.57.2 abrindo e fechando a janela de verdade:
 - **app-id `ultron`** (`//@ pragma AppId ultron` no `shell.qml`) e título "Ultron";
 - **tamanho fixo 980×720** (mínimo = máximo): o Hyprland trata como janela de tamanho fixo e, sem regra
   nenhuma, abre flutuante e centralizada na área útil (descontada a barra do noctalia), fora do mosaico;
-- **foco:** ao abrir, a janela fica ativa e o cursor já está no campo de texto; ao fechar (Esc, "×" ou clique no
+- **foco:** ao abrir, a janela fica ativa e o cursor já está no campo de texto (menos com pedido aberto); ao fechar (Esc, "×" ou clique no
   ícone), o foco volta para a janela em que você estava (conferido com `hyprctl activewindow`);
 - reabrir repete tudo isso.
 
@@ -187,19 +195,36 @@ hl.window_rule({
   o Java nunca define essa variável, e sem ela a mensagem `teste` é ignorada.
 - `--filme <pasta>` (ou `ULTRON_MENTE_FILME`) salva quadros a cada 100 ms e monta um GIF por estado. A
   demonstração manda um envelope de voz de mentira enquanto "fala", para a boca da Marota mexer.
+- `testes/fugas.sh` também roda `testes/ultron/ui/Conversa.java` (34 verificações): o teto da linha (16 KB,
+  1 MB sem cair), só a conexão autenticada conversa, mensagem do chat nunca resolve pedido (nem "sim", nem um
+  `resposta` dentro do texto), a fila em ordem, a resposta do terminal que não entra na fila, a queda da
+  janela (pedido negado, aviso uma vez só, conversa e pedidos seguem no terminal, histórico preservado) e o
+  fim quando não sobra terminal nem janela.
 - `testes/mascote-demo.py <pasta>`: as 6 expressões numa foto, o ciclo de estados em `ciclo.mp4` e `ciclo.gif`
   (fora da tela, em tempo simulado), e a CPU da Marota parada contra uma janela vazia. `--cpu` só mede.
 
-### Como está ligado ao Java hoje (antes da conversa na janela)
+### Como está ligado ao Java
 - **Instância separada** (`qs -p interface`): não mexe no noctalia nem no `hyprland.lua`. O `./ultron` abre a
   interface ao iniciar e ela fecha junto; `ULTRON_OVERLAY=0` desliga, e o terminal segue igual.
+- **Uma fila só** (`ultron.ui.Entradas`): linhas do terminal e mensagens da janela entram na mesma fila e são
+  processadas uma de cada vez, em ordem. Só ela lê o terminal; enquanto um pedido espera resposta no terminal
+  (sem painel), a próxima linha do terminal vai para o pedido, e mensagem da janela continua indo para a fila.
+  O terminal mostra tudo, inclusive o que veio da janela (marcado `· janela`).
+- **Terminal como reserva:** se a janela não se conecta em 10 s ou cai, o terminal avisa uma vez
+  (`[a janela caiu: a conversa segue aqui no terminal]`) e a conversa continua nele, com o mesmo histórico e
+  a mesma memória; pedidos voltam a ser decididos no terminal (`s`/`sim`). Pedido aberto no momento da queda
+  conta como negado. Sem terminal (lançado sem console), o Ultron segue pela janela e encerra quando ela cai.
+  `/sair` funciona dos dois lados.
 - **Protocolo:** `$XDG_RUNTIME_DIR/ultron/mente.sock` (pasta 0700, socket 0600), JSON por linha: `ola`
   (token), `estado`, `dados`, `pedido`, `resposta`, `fim_pedido`, `passagem`, `voz`. O `fim_pedido` traz
   `"permitido": true|false`, e é por ele que a Marota escolhe a reação ("permitido" ou "negado"). Com a voz
   ligada, quando o áudio começa o Java manda `voz_envelope` (`{"passo_ms":40,"niveis":[0..1,…]}`): o RMS do
   WAV a cada 40 ms, normalizado pelo pico da fala. A interface toca esses números no próprio relógio, e a boca
   abre e fecha com o áudio. São só números; se o cálculo falhar, a fala segue e a boca fica parada. A conversa na janela
-  acrescenta `msg`, `trecho`, `fim_msg`, `historico` e `limpar` (do Java) e `mensagem` (da janela).
+  usa `msg` (`quem`: voce, ultron, sistema, evento; `vivo` enquanto chega), `trecho`, `fim_msg`, `historico`
+  (enviado logo depois do `ola`) e `limpar`, do Java, e `mensagem` (`texto`, até 8000 caracteres), da janela.
+  Uma linha vinda da janela pode ter até 16 KB; acima disso é descartada sem ser guardada, a janela recebe
+  "mensagem grande demais: recusada" e a conexão continua.
 - **Quem pode aprovar:** só a conexão que apresentar o token da sessão (256 bits, gerado a cada execução,
   passado só no ambiente do `qs`; nunca em argumentos ou arquivos). Uma conexão autenticada por vez; resposta
   vale só para o pedido aberto. Sem resposta em 60 s, interface fechada, erro ou resposta malformada: negado.
