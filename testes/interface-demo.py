@@ -322,12 +322,13 @@ try:
         check(w is not None, "a janela aparece no Hyprland com a classe 'ultron'")
         if w:
             check(w["floating"], "abre flutuante (tamanho fixo), sem regra no Hyprland")
-            check(w["size"] == [980, 720], f"tamanho próprio 980×720 (veio {w['size']})")
+            tam = [1200, 760] if os.environ.get("ULTRON_HUD") == "1" else [980, 720]
+            check(w["size"] == tam, f"tamanho próprio {tam[0]}×{tam[1]} (veio {w['size']})")
             mon = next(m for m in json.loads(subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True).stdout)
                        if m["id"] == w["monitor"])
             l, t, r, b = mon.get("reserved", [0, 0, 0, 0])  # barras (o noctalia) ficam fora da área útil
-            cx = mon["x"] + l + (mon["width"] / mon["scale"] - l - r - 980) / 2
-            cy = mon["y"] + t + (mon["height"] / mon["scale"] - t - b - 720) / 2
+            cx = mon["x"] + l + (mon["width"] / mon["scale"] - l - r - tam[0]) / 2
+            cy = mon["y"] + t + (mon["height"] / mon["scale"] - t - b - tam[1]) / 2
             check(abs(w["at"][0] - cx) <= 2 and abs(w["at"][1] - cy) <= 2, f"centralizada na área útil (em {w['at']})")
         check(active().get("class") == "ultron", "a janela recebe o foco ao abrir")
         f = campo()
