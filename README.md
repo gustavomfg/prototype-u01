@@ -158,11 +158,11 @@ O roteiro da demonstração confere isso:
 - branco e textos longos demais não saem; Shift+Enter não envia;
 - `<b>`, `<a href>`, `<img onerror>`, `<script>` e markdown aparecem como letras.
 
-### O HUD (nova janela, aprovada; vira o padrão quando o tema for escolhido)
+### O HUD (a janela padrão)
 Uma janela de painel de controle, 1200×760, mesma classe `ultron`, em dois temas (`tema` no `hud.json`):
-`ambar` (fósforo âmbar sobre preto-quente) e `vermelho` (vermelho, prata e chumbo sobre preto frio).
-Ainda não é o padrão: `./ultron` continua com a janela de cima até o tema ser escolhido. Para ver já com o Java,
-`ULTRON_HUD=1 ./ultron`; sem o Java, `testes/hud-demo.py`. Tudo original, nada copiado de outro projeto.
+`vermelho` (o padrão: vermelho, prata e chumbo sobre preto frio) e `ambar` (fósforo âmbar sobre preto-quente).
+É a janela do `./ultron`; `ULTRON_HUD=0 ./ultron` volta para a janela de cima. Sem o Java,
+`testes/hud-demo.py`. Tudo original, nada copiado de outro projeto.
 - **Topo:** ULTRON, estado (REPOUSO, PENSANDO, FALANDO, PEDINDO; PERMITIDO/NEGADO por um instante), CPU e RAM
   do sistema (de `/proc/stat` e `/proc/meminfo`, só leitura, uma vez por segundo), tempo ligado, relógio e ×.
 - **Esquerda:** o lugar da Marota (120 px, vazio por enquanto), requisições de hoje (x/50, com barra), voz
@@ -175,8 +175,11 @@ Ainda não é o padrão: `./ultron` continua com a janela de cima até o tema se
 - **Cartão de permissão:** a mesma lógica de sempre. Botões só de mouse, apagados enquanto armam (0,8 s, com
   uma linha que enche), 60 s sem resposta = negado, nada digitado decide.
 - **Papéis de cor fixos nos dois temas** (`papeis` no `hud.json`): âmbar = pedindo (o cartão, o indicador e o
-  anel puxam para o âmbar), verde = permitido (com ✓), vermelho = negado, sempre com ✕, o painel escurecendo e o
-  anel se apagando: negado nunca depende só da cor, porque no tema vermelho o vermelho é a identidade. Nas
+  anel puxam para o âmbar), verde = permitido (com ✓), vermelho = negado, sempre com ✕, a janela inteira
+  escurecendo (`paineis.escurecer_negado`, 0,55) e o anel se apagando; por cima do escuro só ficam a moldura da
+  janela e o indicador do pedido, no vermelho do negado. Negado nunca depende só da cor. No tema vermelho o
+  negado é um vermelho mais vivo (`#ff2b3a`, 4,8:1 no chumbo; `temas.vermelho.papeis`), para não se confundir
+  com o vermelho da identidade (bordas, rótulos, barras). Nas
   últimas ações: ✓ permitida, ✕ negada, ⊘ barrada (a trava recusou sem perguntar).
 - **Contraste:** todo texto que precisa ser lido tem ≥ 4,5:1 sobre o painel (o secundário do âmbar subiu para
   `#b87a1e`, 5,4:1). No vermelho, o texto é prata (`#d7dade`, 12,8:1; secundário `#8a9099`, 5,6:1); o vermelho
@@ -184,10 +187,11 @@ Ainda não é o padrão: `./ultron` continua com a janela de cima até o tema se
   `#ee4a4f` (4,9:1).
 - **Fundo:** um buraco negro em shader (`interface/shaders/`, GLSL compilado com o `qsb` do Qt já instalado:
   `interface/shaders/compilar.sh`). Disco preto, anel fino com miolo branco-âmbar e um halo de lente,
-  filamentos de fumaça (fbm) curvando em volta, estrelas raras, e uma barra escura diagonal na frente: o lacre.
+  filamentos de fumaça (fbm) curvando em volta e estrelas raras; nada cortando o anel. No tema vermelho o anel
+  brilha um pouco mais (`brilho_anel`, 1,4), para não ficar apagado na abertura.
   Fica no vão entre a conversa e a CONTENÇÃO, então o texto nunca passa por cima do anel. Os painéis são
   ~84 % opacos. Por estado: repouso apagado e lento; pensando gira mais e respira; falando pulsa com a voz;
-  pedindo acende e o lacre aperta; permitido abre o anel e afasta o lacre; negado apaga rápido. Transições de
+  pedindo acende; permitido abre o anel; negado apaga rápido. Transições de
   ~0,8 s, sem tremor.
 - **Abertura:** uma frase de boas-vindas sorteada de `abertura.frases` no `hud.json` (edite à vontade), em caixa
   alta, digitada em ~1,7 s à esquerda do buraco negro (nunca encosta no anel); depois os painéis acendem em
@@ -195,12 +199,13 @@ Ainda não é o padrão: `./ultron` continua com a janela de cima até o tema se
 - **`interface/hud.json`** (recarrega ao salvar): cores, tamanho de fonte (mínimo 13 px), opacidade e
   colchetes dos painéis, grade, scanlines (liga/desliga), tempos, limite diário de requisições, e o fundo:
   modo `vivo`, `estatico` (a fumaça para e fica em cache; só o anel pulsa) ou `desligado`, `monocromatico`
-  (branco/cinza), fps (24, e 12 em repouso), resolução (0,5 = meia), posição, raio, intensidades e o lacre,
+  (branco/cinza), fps (24, e 6 em repouso), resolução (0,5 = meia), posição, raio e intensidades,
   mais os alvos de cada estado.
 - **Desempenho:** o fundo é desenhado em meia resolução; tudo anda por um relógio só, a 24 quadros por segundo
-  quando algo muda e 12 em repouso, e para com a janela escondida. Sem animações livres. Medido com a janela
-  aberta e parada (`ULTRON_HUD=1 testes/interface-demo.py --cpu 30`): ~1,9 a 2,4 % de um núcleo (3,5 % numa
-  medida logo depois da abertura); só o ícone, 1,5 %.
+  quando algo muda e 6 em repouso (o giro é lento: a 6 fps não se vê degrau), e para com a janela escondida.
+  Sem animações livres; a onda da voz, em silêncio, não remexe as barras. Medido com a janela aberta e parada
+  (`testes/interface-demo.py --cpu 25`, três vezes cada): vermelho 2,0 a 2,6 %, âmbar 1,9 a 2,0 % de um núcleo
+  (a 12 fps em repouso dava 4 a 5 %, e o número varia ±1 ponto com o resto da área de trabalho).
 - **Fonte:** JetBrains Mono (OFL) dentro do projeto, em `interface/fonts/` com a licença; nada instalado.
 - **Jaulas no painel:** ao iniciar, o Java roda `true` dentro de cada jaula (comando, aplicativo, áudio) pelo
   mesmo caminho das ferramentas (`Gate.check`; comando do próprio Ultron, sem pedir permissão, fora do alcance
@@ -209,8 +214,8 @@ Ainda não é o padrão: `./ultron` continua com a janela de cima até o tema se
   ou barrada (`Registro.estado`).
 - **Voz:** a onda só se mexe com áudio tocando; quando o estado sai de "falando" (fala terminada ou
   interrompida) ou a voz é desligada, ela zera na hora, mesmo com envelope sobrando.
-- **Testes:** `ULTRON_HUD=1 testes/interface-demo.py --roteiro <pasta>` roda o mesmo roteiro da janela
-  anterior no HUD (Enter nunca aprova, texto hostil vira letras, foco, tamanho no Hyprland) e passa.
+- **Testes:** `testes/interface-demo.py --roteiro <pasta>` roda o roteiro da janela no HUD (com
+  `ULTRON_HUD=0`, na janela anterior): Enter nunca aprova, texto hostil vira letras, foco, tamanho no Hyprland.
   `testes/hud-demo.py <pasta>` gera, para cada tema, as fotos por estado, `hud.mp4` e `abertura.mp4` (com
   `--gifs`, um GIF por estado) e `comparar-<estado>.png` com os dois temas lado a lado, fora da tela e em tempo
   simulado (na GPU, com `QT_QUICK_BACKEND=rhi QSG_RHI_BACKEND=opengl`).
