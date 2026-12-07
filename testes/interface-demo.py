@@ -360,6 +360,8 @@ try:
         check(not [m for m in drain(0.5) if m.get("t") == "mensagem"], "mensagem em branco não é enviada")
         test("digitar", texto="x" * 8001); test("enter")
         check(not [m for m in drain(0.5) if m.get("t") == "mensagem"], "mensagem acima de 8000 caracteres não é enviada")
+        test("digitar", texto="語" * 5500); test("enter")  # 5500 caracteres, mas 16,5 KB: passa do teto do Java
+        check(not [m for m in drain(0.5) if m.get("t") == "mensagem"], "mensagem acima de 16 KB na linha não é enviada")
         test("digitar", texto="")
 
         say("voce", "Rode ls na minha pasta de projetos.")
@@ -410,6 +412,9 @@ try:
         send({"t": "pedido", "id": 77, "ferramenta": "abrir_aplicativo", "motivo": "Abrir o Firefox, como você pediu.",
               "exato": ["$ firefox", "sandbox: credenciais ocultas; só GPU, áudio e Wayland restrito; TCP só 80/443/53"]})
         time.sleep(1.4); shot("fechada-pedindo")
+        test("janela", aberta=True); time.sleep(1.0)
+        check(campo().get("foco") is not True, "com pedido aberto, a janela abre sem foco no campo de texto")
+        test("janela", aberta=False); time.sleep(0.6)
         send({"t": "fim_pedido", "id": 77}); state("repouso")
         test("janela", aberta=True); time.sleep(1.0)
         check(hypr_client() is not None and active().get("class") == "ultron", "reabrir: a janela volta e recebe o foco")

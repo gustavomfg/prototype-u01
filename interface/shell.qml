@@ -149,14 +149,27 @@ ShellRoot {
 
     // O campo de texto e os controles da gaveta: sempre {"t":"mensagem"}, nunca uma resposta.
     readonly property int maxMessage: 8000
+    readonly property int maxLine: 16384               // o teto do Java por linha (Mente.MAX_IN)
+    function utf8Bytes(s) {
+        let n = 0;
+        for (let i = 0; i < s.length; i++) {
+            const c = s.charCodeAt(i);
+            if (c < 0x80) n += 1;
+            else if (c < 0x800) n += 2;
+            else if (c >= 0xd800 && c <= 0xdbff) { n += 4; i++; }
+            else n += 3;
+        }
+        return n;
+    }
     function send(text) {
         const t = String(text).replace(/\r/g, "").trim();
         if (t === "" || !root.linked) return false;
-        if (t.length > root.maxMessage) {
+        const line = JSON.stringify({ t: "mensagem", texto: t });
+        if (t.length > root.maxMessage || root.utf8Bytes(line) >= root.maxLine) {
             root.flash("mensagem longa demais (máximo " + root.maxMessage + " caracteres)");
             return false;
         }
-        link.write(JSON.stringify({ t: "mensagem", texto: t }) + "\n");
+        link.write(line + "\n");
         link.flush();
         return true;
     }
@@ -533,7 +546,9 @@ ShellRoot {
         // fechar a janela só volta ao ícone: não encerra o Ultron nem responde pedido aberto
         onVisibleChanged: {
             if (!visible) root.windowOpen = false;
-            else Qt.callLater(() => input.forceActiveFocus()); // abre já recebendo o teclado
+            // abre já recebendo o teclado, menos com pedido aberto: aí o foco fica no corpo da janela (que só
+            // conhece o Esc) e vai ao campo só por clique, mesmo que o campo estivesse com ele antes de fechar
+            else Qt.callLater(() => root.asking ? bigFace.forceActiveFocus() : input.forceActiveFocus());
         }
 
         Item {
