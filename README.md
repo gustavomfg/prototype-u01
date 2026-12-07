@@ -158,6 +158,48 @@ O roteiro da demonstração confere isso:
 - branco e textos longos demais não saem; Shift+Enter não envia;
 - `<b>`, `<a href>`, `<img onerror>`, `<script>` e markdown aparecem como letras.
 
+### O HUD (nova janela, em demonstração)
+Uma janela de painel de controle em fósforo âmbar sobre preto-quente, 1200×760, mesma classe `ultron`.
+Ainda não é o padrão: `./ultron` continua com a janela de cima até a aprovação. Para ver já com o Java,
+`ULTRON_HUD=1 ./ultron`; sem o Java, `testes/hud-demo.py`. Tudo original, nada copiado de outro projeto.
+- **Topo:** ULTRON, estado (REPOUSO, PENSANDO, FALANDO, PEDINDO; PERMITIDO/NEGADO por um instante), CPU e RAM
+  do sistema (de `/proc/stat` e `/proc/meminfo`, só leitura, uma vez por segundo), tempo ligado, relógio e ×.
+- **Esquerda:** o lugar da Marota (120 px, vazio por enquanto), requisições de hoje (x/50, com barra), voz
+  (clique liga e desliga; forma de onda do `voz_envelope`) e o modelo.
+- **Centro:** a conversa em mono, com prefixos discretos (`você ›`, `ultron ›`, `ação ›`, `sistema ›`) e a
+  resposta em streaming. Com pedido aberto, a conversa recua e o cartão vira o painel central.
+- **Direita, CONTENÇÃO:** jaulas (comando, aplicativo, áudio), o indicador do pedido (nenhum, aguardando com
+  contagem, permitido ou negado), as últimas ações com hora e os números do dia.
+- **Rodapé:** `ultron>` com cursor em bloco, Enter envia, Shift+Enter quebra, `/` sugere comandos, Esc fecha.
+- **Cartão de permissão:** a mesma lógica de sempre. Botões só de mouse, apagados enquanto armam (0,8 s, com
+  uma linha que enche), 60 s sem resposta = negado, nada digitado decide. Cores fixas: âmbar = pedindo,
+  verde-âmbar = permitido, vermelho-âmbar = negado.
+- **Fundo:** um buraco negro em shader (`interface/shaders/`, GLSL compilado com o `qsb` do Qt já instalado:
+  `interface/shaders/compilar.sh`). Disco preto, anel fino com miolo branco-âmbar e um halo de lente,
+  filamentos de fumaça (fbm) curvando em volta, estrelas raras, e uma barra escura diagonal na frente: o lacre.
+  Fica no vão entre a conversa e a CONTENÇÃO, então o texto nunca passa por cima do anel. Os painéis são
+  ~84 % opacos. Por estado: repouso apagado e lento; pensando gira mais e respira; falando pulsa com a voz;
+  pedindo acende e o lacre aperta; permitido abre o anel e afasta o lacre; negado apaga rápido. Transições de
+  ~0,8 s, sem tremor.
+- **Abertura** (~1,5 s ao abrir): "CONTENÇÃO ATIVA" (e "· JAULAS OK" só quando os dados confirmam as três
+  jaulas) e os painéis acendendo em ordem.
+- **`interface/hud.json`** (recarrega ao salvar): cores, tamanho de fonte (mínimo 13 px), opacidade e
+  colchetes dos painéis, grade, scanlines (liga/desliga), tempos, limite diário de requisições, e o fundo:
+  modo `vivo`, `estatico` (a fumaça para e fica em cache; só o anel pulsa) ou `desligado`, `monocromatico`
+  (branco/cinza), fps (24, e 12 em repouso), resolução (0,5 = meia), posição, raio, intensidades e o lacre,
+  mais os alvos de cada estado.
+- **Desempenho:** o fundo é desenhado em meia resolução; tudo anda por um relógio só, a 24 quadros por segundo
+  quando algo muda e 12 em repouso, e para com a janela escondida. Sem animações livres. Medido com a janela
+  aberta e parada (`ULTRON_HUD=1 testes/interface-demo.py --cpu 30`): ~1,9 a 2,4 % de um núcleo (3,5 % numa
+  medida logo depois da abertura); só o ícone, 1,5 %.
+- **Fonte:** JetBrains Mono (OFL) dentro do projeto, em `interface/fonts/` com a licença; nada instalado.
+- **Falta para ligar de vez ao Java:** o Java mandar o estado das jaulas (`dados.jaulas`, hoje o painel
+  mostra "—") e separar "barrada" de "negada" nas ações (`acoes[].estado`); trocar o padrão para o HUD.
+- **Testes:** `ULTRON_HUD=1 testes/interface-demo.py --roteiro <pasta>` roda o mesmo roteiro da janela
+  anterior no HUD (Enter nunca aprova, texto hostil vira letras, foco, tamanho no Hyprland) e passa.
+  `testes/hud-demo.py <pasta>` gera as fotos por estado, um GIF por estado e `hud.mp4`, fora da tela e em
+  tempo simulado (na GPU, com `QT_QUICK_BACKEND=rhi QSG_RHI_BACKEND=opengl`).
+
 ### No Hyprland, sem tocar na sua configuração
 Testado no Hyprland 0.57.2 abrindo e fechando a janela de verdade:
 - **app-id `ultron`** (`//@ pragma AppId ultron` no `shell.qml`) e título "Ultron";
