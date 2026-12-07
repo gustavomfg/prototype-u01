@@ -47,8 +47,12 @@ ShellRoot {
     ListModel { id: chat }
     property alias chatModel: chat       // para o HUD (lá dentro, "chat" é a propriedade dele)               // { mid, who: voce|ultron|sistema|evento, text, live }
 
+    // a voz parou (ou nunca tocou): nada de onda sem áudio
+    function quiet() { envelopePlay.stop(); root.voiceLevel = 0; root.envelope = []; }
+
     function setVoice(on) {
         root.voiceOn = on;
+        if (!on) root.quiet();
         if (root.linked) {
             link.write(JSON.stringify({ t: "voz", ligada: on }) + "\n");
             link.flush();
@@ -212,6 +216,7 @@ ShellRoot {
             root.allowed = true; // o Java confirma que o pedido foi permitido
         } else if (m.t === "voz") {
             root.voiceOn = m.ligada === true; // o estado lembrado; sem aviso no balão
+            if (!root.voiceOn) root.quiet();
         } else if (m.t === "dados") {
             root.data = m;
         } else if (m.t === "msg") {
@@ -229,6 +234,8 @@ ShellRoot {
             chat.clear();
         } else if (m.t === "estado") {
             if (m.modo === "falando" || (m.modo === "repouso" && m.fala !== "")) balloonHide.restart();
+            // fora de "falando" não há áudio: a onda e a boca param na hora (fala interrompida ou terminada)
+            if (m.modo !== "falando") root.quiet();
             root.mode = String(m.modo);
             root.line = String(m.fala ?? "");
             root.memories = Number(m.memorias) || 0;
@@ -1175,7 +1182,7 @@ ShellRoot {
             cornerFace.grabToImage(r => r.saveToFile(root.portraits + "/icone-" + name + ".png"));
         } else if (m.acao === "campo") {
             // devolve o que está no campo e o foco, para o teste conferir
-            link.write(JSON.stringify({ t: "teste", campo: input.text, foco: input.activeFocus }) + "\n");
+            link.write(JSON.stringify({ t: "teste", campo: input.text, foco: input.activeFocus, nivel: root.voiceLevel }) + "\n");
             link.flush();
         }
     }

@@ -373,6 +373,16 @@ try:
             if w_ == "pasta.": shot("falando")
         send({"t": "fim_msg", "id": i})
 
+        # --- a onda da voz só existe com áudio
+        state("falando"); send({"t": "voz_envelope", "passo_ms": 40, "niveis": [0.8] * 200}); time.sleep(0.4)
+        check(campo().get("nivel", 0) > 0.5, "com áudio tocando, a onda acompanha o nível")
+        state("repouso"); time.sleep(0.2)
+        check(campo().get("nivel", 1) == 0, "a fala para (sai de falando): a onda some na hora, mesmo com envelope sobrando")
+        state("falando"); send({"t": "voz_envelope", "passo_ms": 40, "niveis": [0.8] * 200}); time.sleep(0.4)
+        send({"t": "voz", "ligada": False}); time.sleep(0.2)
+        check(campo().get("nivel", 1) == 0, "voz desligada: a onda some na hora")
+        send({"t": "voz", "ligada": voice_on["v"]}); state("falando")
+
         # --- o pedido aberto: nada digitado ou colado responde
         pid = 4242
         state("pedindo", "Listar a sua pasta de projetos.")
