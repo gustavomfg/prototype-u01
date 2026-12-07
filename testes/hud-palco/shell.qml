@@ -33,6 +33,7 @@ ShellRoot {
             voz: true
             dados: palco.dados
             enviar: function (t) { return true; }
+            fraseFixa: Quickshell.env("HUD_FRASE") ?? "BEM-VINDO DE VOLTA. EU ESTAVA ESPERANDO."
         }
     }
 
@@ -81,7 +82,7 @@ ShellRoot {
             [0.0, () => {
                 msg("voce", "Bom dia. O que ficou pendente ontem?");
                 msg("ultron", "Ficou a ligação da janela com o Java. Já está feita: a conversa passa pela mesma fila do terminal, e a trava não mudou.");
-                msg("evento", "▲ ler_arquivo README.md");
+                msg("evento", "✓ ler_arquivo README.md");
                 hud.aberto = true;
             }],
             [6.0, () => { msg("voce", "Rode ls na minha pasta de projetos."); hud.estado = "pensando"; }],
@@ -96,7 +97,7 @@ ShellRoot {
             [18.5, () => {
                 hud.pedido = null; hud.armado = false; hud.estado = "repouso";
                 veredito("permitido");
-                msg("evento", "▲ rodar_comando ls -la ~/Documentos/projetos → 4 pastas");
+                msg("evento", "✓ rodar_comando ls -la ~/Documentos/projetos → 4 pastas");
                 acao("14:06", "rodar_comando ls -la", "permitida");
             }],
             [20.6, () => falar("Pronto: ultron, marota, notas e site. Quer que eu abra alguma?")],
@@ -110,7 +111,7 @@ ShellRoot {
             [27.5, () => {
                 hud.pedido = null; hud.armado = false; hud.estado = "repouso";
                 veredito("negado");
-                msg("evento", "▽ abrir_aplicativo firefox · negado");
+                msg("evento", "✕ abrir_aplicativo firefox · negado");
                 acao("14:07", "abrir_aplicativo firefox", "negada");
             }],
             [31.5, null]
