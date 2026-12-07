@@ -18,6 +18,7 @@ import ultron.memory.Digest;
 import ultron.memory.Memory;
 import ultron.mind.Context;
 import ultron.mind.Reflection;
+import ultron.ui.Entradas;
 import ultron.ui.Mente;
 import ultron.ui.PanelApprover;
 import ultron.ui.Registro;
@@ -27,7 +28,10 @@ import ultron.tools.Approver;
 import ultron.tools.Gate;
 import ultron.tools.TerminalApprover;
 
-/** Conversa no terminal, com memória persistente e ferramentas sob trava. */
+/**
+ * Conversa pela janela (interface/shell.qml) ou pelo terminal, com memória persistente e ferramentas sob
+ * trava. As duas entradas caem na mesma fila (Entradas) e passam pelo mesmo turno; o terminal é a reserva.
+ */
 public final class Main {
     // Paleta do design "Mente": osso sobre vinho; âmbar reservado para alertas/permissões.
     private static final String BONE = "\u001b[38;2;233;220;201m";
@@ -45,6 +49,8 @@ public final class Main {
     private static Memory memoryForFace;
     private static OpenRouter llmForFace;
     private static Voz voz;
+    private static volatile boolean windowGone;   // a janela não subiu ou caiu
+    private static StringBuilder said;            // saída do comando em curso, para ir inteira ao chat
 
     /** A resposta vai ser falada: voz ligada no botão, interface conectada e o ambiente da voz instalado. */
     private static boolean aloud() {
@@ -97,8 +103,14 @@ public final class Main {
         Path dbPath = Path.of(cfg.get("ULTRON_DB", Config.DATA.resolve("ultron.db").toString()));
 
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+        // Terminal e janela numa fila só. Só esta fila lê o terminal; a resposta de um pedido no terminal
+        // sai dela também (terminalAnswer), e mensagem da janela nunca chega lá.
+        Entradas entradas = new Entradas(in, () -> mente.ready() || (mente.on() && !windowGone));
+        entradas.warner(why -> System.out.println(RESET + "\n" + AMBER + "[" + why
+                + ": a conversa segue aqui no terminal]" + RESET));
+        entradas.onQueued(e -> mente.chat("voce", e.texto())); // aparece no chat já, mesmo se for esperar na fila
         // Áreas que nenhuma ferramenta altera: o próprio código (inclui a trava e o script), a memória, a chave.
-        Approver terminal = new TerminalApprover(in);
+        Approver terminal = new TerminalApprover(entradas::terminalAnswer);
         // Com o painel aberto, decidem os botões dele; sem painel, o terminal.
         Approver approver = p -> {
             show(Modo.PEDINDO, p.why());
@@ -120,6 +132,15 @@ public final class Main {
         try (Memory memory = new Memory(dbPath); Mente face = Mente.start(project);
              Voz speech = new Voz(project, gate, Config.DATA.resolve("voz.log"))) {
             mente = face;
+            // só o cliente autenticado chega aqui (a Mente confere); vira fala na fila, nunca resposta de pedido
+            face.messages(entradas::fromWindow);
+            face.drops(() -> { windowGone = true; entradas.windowLost("a janela caiu"); });
+            if (face.on()) {
+                Thread.ofVirtual().start(() -> {
+                    try { Thread.sleep(10_000); } catch (InterruptedException e) { return; }
+                    if (!face.everReady()) { windowGone = true; entradas.windowLost("a janela não abriu"); }
+                });
+            }
             memoryForFace = memory;
             llmForFace = llm;
             voz = speech;
@@ -138,6 +159,7 @@ public final class Main {
             digest.maybeInBackground(true, reflection::maybe);
 
             List<ObjectNode> history = new ArrayList<>();
+            seedChat(memory);
 
             Memory.Reflection view = memory.currentReflection();
             System.out.println(DIM + "ultron · " + llm.model() + " · " + memory.count() + " memórias · "
@@ -145,15 +167,27 @@ public final class Main {
             System.out.println();
 
             while (true) {
-                System.out.print(DIM + "› " + RESET);
-                System.out.flush();
-                String line = in.readLine();
-                if (line == null || line.strip().equals("/sair")) break;
-                line = line.strip();
-                if (line.isEmpty()) continue;
+                boolean prompted = entradas.idle();
+                if (prompted) {
+                    System.out.print(DIM + "› " + RESET);
+                    System.out.flush();
+                }
+                Entradas.Entrada in1 = entradas.next();
+                if (in1 == null) break;                    // nem terminal nem janela
+                String line = in1.texto();
+                if (in1.origem() == Entradas.Origem.JANELA) { // o terminal fica com o registro inteiro
+                    System.out.println((prompted ? "" : DIM + "› " + RESET) + line + DIM + "  · janela" + RESET);
+                }
+                if (line.equals("/sair")) break;
 
                 if (line.startsWith("/")) {
-                    command(line, llm, memory, digest, reflection, history);
+                    said = new StringBuilder();
+                    try {
+                        command(line, llm, memory, digest, reflection, history);
+                    } finally {
+                        if (!said.isEmpty()) mente.chat("sistema", said.toString().stripTrailing());
+                        said = null;
+                    }
                     continue;
                 }
 
@@ -170,6 +204,7 @@ public final class Main {
                 } catch (Exception e) {
                     while (history.size() > mark + 1) history.removeLast(); // descarta a rodada quebrada
                     System.out.print(RESET + AMBER + "\n[falha: " + e.getMessage() + "]");
+                    mente.chat("sistema", "falha: " + e.getMessage());
                     show(Modo.REPOUSO, "");
                 }
                 System.out.println(RESET + "\n");
@@ -197,13 +232,21 @@ public final class Main {
             show(Modo.PENSANDO, "");
             StringBuilder spoken = new StringBuilder();
             boolean aloud = aloud(); // com voz, "falando" só enquanto o áudio toca
+            long[] bubble = {0};     // a fala no chat nasce no primeiro pedaço
             System.out.print(BONE);
-            Reply reply = llm.stream(convo, toolsAllowed ? toolDefs : null, piece -> {
-                System.out.print(piece);
-                System.out.flush();
-                spoken.append(piece);
-                if (!aloud) show(Modo.FALANDO, spoken.toString());
-            });
+            Reply reply;
+            try {
+                reply = llm.stream(convo, toolsAllowed ? toolDefs : null, piece -> {
+                    System.out.print(piece);
+                    System.out.flush();
+                    if (bubble[0] == 0) bubble[0] = mente.chatLive("ultron");
+                    mente.chunk(bubble[0], piece);
+                    spoken.append(piece);
+                    if (!aloud) show(Modo.FALANDO, spoken.toString());
+                });
+            } finally {
+                mente.end(bubble[0]);
+            }
             System.out.print(RESET);
             history.add(reply.asMessage());
             if (!reply.content().isBlank()) said.append(said.isEmpty() ? "" : "\n").append(reply.content());
@@ -220,6 +263,7 @@ public final class Main {
                 String result = gate.handle(call.name(), callArgs);
                 history.add(OpenRouter.toolResult(call.id(), result));
                 memory.addMessage("event", call.name() + " " + callArgs + " → " + firstLine(result));
+                mente.chat("evento", call.name() + " → " + firstLine(result));
                 if (result.startsWith("Bloqueado")) decided(call.name(), "barrado");
                 else showData();
                 if (result.startsWith("Bloqueado")) System.out.println(AMBER + "\n[" + result + "]" + RESET);
@@ -242,7 +286,11 @@ public final class Main {
         String[] parts = line.split("\\s+", 2);
         String arg = parts.length > 1 ? parts[1].strip() : "";
         switch (parts[0]) {
-            case "/limpar" -> { history.clear(); say("(conversa atual esquecida; memórias intactas)"); }
+            case "/limpar" -> {
+                history.clear();
+                mente.clearChat();
+                say("(conversa atual esquecida; memórias intactas)");
+            }
             case "/modelo" -> { if (!arg.isEmpty()) llm.model(arg); say("modelo: " + llm.model()); }
             case "/memoria" -> {
                 var all = memory.recollections(Integer.MAX_VALUE);
@@ -271,7 +319,7 @@ public final class Main {
                     }
                     if (r == null) say("não deu para refletir agora."); else show(r, true);
                 } catch (Exception e) {
-                    System.out.println(AMBER + "[reflexão: " + e.getMessage() + "]" + RESET);
+                    warn("[reflexão: " + e.getMessage() + "]");
                 }
             }
             case "/reflexoes" -> {
@@ -327,7 +375,7 @@ public final class Main {
             while ((n = digest.run(true)) == -1) Thread.sleep(200);
             return n;
         } catch (Exception e) {
-            System.out.println(AMBER + "[memória: " + e.getMessage() + "]" + RESET);
+            warn("[memória: " + e.getMessage() + "]");
             return 0;
         }
     }
@@ -349,7 +397,31 @@ public final class Main {
         return first.length() > 200 ? first.substring(0, 200) + "…" : first;
     }
 
+    /** Saída de comando: no terminal e, juntada, no chat da janela (uma fala de sistema por comando). */
     private static void say(String s) {
         System.out.println(DIM + s + RESET);
+        if (said != null) said.append(s).append('\n');
+    }
+
+    private static void warn(String s) {
+        System.out.println(AMBER + s + RESET);
+        if (said != null) said.append(s).append('\n');
+    }
+
+    /** O fim das conversas anteriores no chat, para a janela não abrir em branco depois de reiniciar. */
+    private static void seedChat(Memory memory) {
+        if (!mente.on()) return;
+        try {
+            List<Memory.Msg> tail = memory.previousTail(12);
+            for (Memory.Msg m : tail) {
+                String quem = switch (m.role()) {
+                    case "user" -> "voce";
+                    case "assistant" -> "ultron";
+                    default -> "evento";
+                };
+                if (!m.content().isBlank()) mente.chat(quem, m.content());
+            }
+            if (!tail.isEmpty()) mente.chat("sistema", "— acima, o fim da conversa anterior —");
+        } catch (Exception ignored) {}
     }
 }

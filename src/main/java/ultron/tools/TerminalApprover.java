@@ -1,7 +1,6 @@
 package ultron.tools;
 
 import java.io.BufferedReader;
-import java.io.IOException;
 
 /** Pergunta no terminal. Só "s" ou "sim" permite; qualquer outra coisa nega. */
 public final class TerminalApprover implements Approver {
@@ -9,9 +8,15 @@ public final class TerminalApprover implements Approver {
     private static final String BOLD = "\u001b[1m";
     private static final String RESET = "\u001b[0m";
 
-    private final BufferedReader in;
+    /** De onde vem a resposta: a próxima linha do terminal, ou null se ele fechou. */
+    public interface Linha { String ler() throws Exception; }
 
-    public TerminalApprover(BufferedReader in) { this.in = in; }
+    private final Linha in;
+
+    public TerminalApprover(BufferedReader in) { this.in = in::readLine; }
+
+    /** Com a fila de entradas: a linha vem de quem lê o terminal (ultron.ui.Entradas). */
+    public TerminalApprover(Linha in) { this.in = in; }
 
     @Override
     public boolean approve(Proposal p) {
@@ -21,11 +26,12 @@ public final class TerminalApprover implements Approver {
         System.out.print("└─ permitir? [s/N] " + RESET);
         System.out.flush();
         try {
-            String answer = in.readLine();
+            String answer = in.ler();
             boolean ok = answer != null && (answer.strip().equalsIgnoreCase("s") || answer.strip().equalsIgnoreCase("sim"));
             System.out.println(AMBER + (ok ? "  permitido" : "  negado") + RESET);
             return ok;
-        } catch (IOException e) {
+        } catch (Exception e) {
+            System.out.println(AMBER + "  negado" + RESET);
             return false;
         }
     }
