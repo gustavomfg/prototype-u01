@@ -1,8 +1,8 @@
 package ultron.ui;
 
-import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStreamReader;
+import java.io.InputStream;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
@@ -16,6 +16,8 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.HexFormat;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -40,6 +42,9 @@ import ultron.tools.Proposal;
  *   o /proc dele. Só um cliente autenticado por vez; os outros não recebem nada.
  * - Resposta vale só para o pedido aberto (id). Sem resposta no prazo, painel fechado ou erro: negado.
  * - Voz ligada/desligada: quem guarda a escolha é o Java; ao conectar, a interface recebe o estado.
+ * - Mensagem do chat ({"t":"mensagem"}) só do cliente autenticado, e ela só entra na fila da conversa:
+ *   nunca toca no pedido aberto. Pedido só se resolve com {"t":"resposta"} do clique.
+ * - Linha maior que MAX_IN é descartada inteira (sem ler o resto para a memória) e a conexão segue.
  *
  * Sem interface, tudo aqui vira no-op e o terminal segue sozinho.
  */
@@ -56,6 +61,11 @@ public class Mente implements AutoCloseable {
     }
 
     private static final int MAX_LINE = 160;
+    /** Teto de uma linha vinda da interface: cabe uma mensagem de 8000 caracteres com folga. */
+    public static final int MAX_IN = 16 * 1024;
+    /** Teto de uma mensagem do chat, em caracteres (o mesmo da interface). */
+    public static final int MAX_MESSAGE = 8000;
+    private static final int CHAT_KEEP = 200;          // itens do chat guardados para o histórico
 
     /** Uma mente sem tela: para quando não há Wayland, Quickshell ou XDG_RUNTIME_DIR. */
     public static Mente off() { return new Mente(); }
@@ -71,6 +81,18 @@ public class Mente implements AutoCloseable {
     private volatile CompletableFuture<Decisao> open;
     private volatile boolean voice;                     // desligada por padrão
     private volatile Consumer<Boolean> onVoice = v -> {};
+    private volatile Consumer<String> onMessage = t -> {};
+    private volatile Runnable onDrop = () -> {};
+    private volatile boolean everTrusted;
+    // a conversa como a janela mostra: guardada aqui para o histórico de quem (re)conectar
+    private final Deque<Item> chat = new ArrayDeque<>();
+    private final AtomicLong chatIds = new AtomicLong();
+    private static final class Item {
+        final long id; final String quem; final StringBuilder texto; boolean vivo;
+        Item(long id, String quem, String texto, boolean vivo) {
+            this.id = id; this.quem = quem; this.texto = new StringBuilder(texto); this.vivo = vivo;
+        }
+    }
     private Process ui;
 
     private Mente() {
@@ -143,10 +165,14 @@ public class Mente implements AutoCloseable {
     }
 
     private void serve(SocketChannel c) {
-        try (c; BufferedReader in = new BufferedReader(new InputStreamReader(Channels.newInputStream(c), StandardCharsets.UTF_8))) {
+        try (c; InputStream in = Channels.newInputStream(c)) {
+            Lines lines = new Lines(in, MAX_IN);
             String line;
-            while ((line = in.readLine()) != null) {
-                if (line.length() > 4096) break; // ninguém legítimo manda isso
+            while ((line = lines.next()) != null) {
+                if (line == Lines.TOO_LONG) {                 // recusada; a conexão continua
+                    if (c == trusted) send(c, item(0, "sistema", "mensagem grande demais: recusada", false));
+                    continue;
+                }
                 JsonNode m;
                 try { m = OpenRouter.JSON.readTree(line); } catch (Exception e) { continue; }
                 String t = m.path("t").asString("");
@@ -154,9 +180,11 @@ public class Mente implements AutoCloseable {
                     synchronized (this) {
                         if (trusted != null || !sameToken(m.path("token").asString(""))) break; // derruba quem errar
                         trusted = c;
+                        everTrusted = true;
                     }
                     send(c, voiceMessage());
                     if (lastData != null) send(c, lastData);
+                    send(c, history());
                     if (last != null) send(c, last);
                 } else if (t.equals("voz") && c == trusted) {
                     JsonNode on = m.path("ligada"); // só booleanos; o resto é ignorado
@@ -164,6 +192,17 @@ public class Mente implements AutoCloseable {
                         voice = on.booleanValue();
                         try { onVoice.accept(voice); } catch (Exception ignored) {}
                     }
+                } else if (t.equals("mensagem") && c == trusted) {
+                    // só vai para a fila da conversa; não existe caminho daqui até open/openId
+                    JsonNode texto = m.path("texto");
+                    if (!texto.isString()) continue;
+                    String s = texto.asString().replace("\r", "").strip();
+                    if (s.isEmpty()) continue;
+                    if (s.length() > MAX_MESSAGE) {
+                        send(c, item(0, "sistema", "mensagem longa demais (máximo " + MAX_MESSAGE + " caracteres)", false));
+                        continue;
+                    }
+                    try { onMessage.accept(s); } catch (Exception ignored) {}
                 } else if (t.equals("resposta") && c == trusted) {
                     CompletableFuture<Decisao> f = open;
                     if (f != null && m.path("id").asLong(-2) == openId) {
@@ -174,10 +213,52 @@ public class Mente implements AutoCloseable {
             }
         } catch (IOException ignored) {
         } finally {
-            if (trusted == c) {
-                trusted = null;
-                CompletableFuture<Decisao> f = open;
-                if (f != null) f.complete(Decisao.FECHOU);
+            dropped(c);
+        }
+    }
+
+    /** O cliente autenticado se foi: pedido aberto vira negado e quem ouve fica sabendo (uma vez por queda). */
+    private void dropped(SocketChannel c) {
+        boolean was;
+        synchronized (this) {
+            was = trusted == c && c != null;
+            if (was) trusted = null;
+        }
+        if (!was) return;
+        CompletableFuture<Decisao> f = open;
+        if (f != null) f.complete(Decisao.FECHOU);
+        try { onDrop.run(); } catch (Exception ignored) {}
+    }
+
+    /**
+     * Linhas de no máximo max bytes. Uma linha maior é pulada até o próximo \n sem ser guardada, e vem
+     * como TOO_LONG; a leitura segue na linha seguinte.
+     */
+    static final class Lines {
+        static final String TOO_LONG = new String("<grande demais>");
+        private final InputStream in;
+        private final int max;
+        private final byte[] buf = new byte[8192];
+        private int pos, len;
+        Lines(InputStream in, int max) { this.in = in; this.max = max; }
+
+        String next() throws IOException {
+            ByteArrayOutputStream line = new ByteArrayOutputStream();
+            boolean over = false;
+            while (true) {
+                if (pos == len) {
+                    len = in.read(buf);
+                    pos = 0;
+                    if (len <= 0) { len = 0; return over || line.size() > 0 ? (over ? TOO_LONG : line.toString(StandardCharsets.UTF_8)) : null; }
+                }
+                int start = pos;
+                while (pos < len && buf[pos] != '\n') pos++;
+                int n = pos - start;
+                if (!over) {
+                    if (line.size() + n > max) { over = true; line.reset(); }
+                    else line.write(buf, start, n);
+                }
+                if (pos < len) { pos++; return over ? TOO_LONG : line.toString(StandardCharsets.UTF_8); }
             }
         }
     }
@@ -199,6 +280,15 @@ public class Mente implements AutoCloseable {
         SocketChannel c = trusted;
         if (c != null) send(c, voiceMessage());
     }
+
+    /** Quem recebe as mensagens digitadas na janela (já validadas e só do cliente autenticado). */
+    public void messages(Consumer<String> listener) { onMessage = listener; }
+
+    /** Quem fica sabendo quando a janela autenticada cai. */
+    public void drops(Runnable listener) { onDrop = listener; }
+
+    /** Alguma janela já se autenticou nesta sessão. */
+    public boolean everReady() { return everTrusted; }
 
     /** A voz está ligada e há interface (o único lugar com o botão de silenciar). */
     public boolean voiceOn() { return voice && trusted != null; }
@@ -280,6 +370,71 @@ public class Mente implements AutoCloseable {
         return d;
     }
 
+    // ------------------------------------------------------------------ o chat da janela
+
+    /** Uma fala inteira no chat (quem: voce, ultron, sistema, evento). Devolve o id. */
+    public long chat(String quem, String texto) { return chat(quem, texto, false); }
+
+    /** Abre uma fala que vai chegando aos pedaços (chunk) até end(id). */
+    public long chatLive(String quem) { return chat(quem, "", true); }
+
+    private long chat(String quem, String texto, boolean vivo) {
+        if (server == null) return 0;
+        long id = chatIds.incrementAndGet();
+        synchronized (chat) {
+            chat.addLast(new Item(id, quem, texto, vivo));
+            while (chat.size() > CHAT_KEEP) chat.removeFirst();
+        }
+        SocketChannel c = trusted;
+        if (c != null) send(c, item(id, quem, texto, vivo));
+        return id;
+    }
+
+    /** Mais um pedaço da fala id. */
+    public void chunk(long id, String piece) {
+        if (server == null || id == 0 || piece.isEmpty()) return;
+        synchronized (chat) {
+            for (Item i : chat) if (i.id == id) { i.texto.append(piece); break; }
+        }
+        SocketChannel c = trusted;
+        if (c != null) send(c, OpenRouter.JSON.createObjectNode().put("t", "trecho").put("id", id).put("texto", piece).toString());
+    }
+
+    /** A fala id terminou de chegar. */
+    public void end(long id) {
+        if (server == null || id == 0) return;
+        synchronized (chat) {
+            for (Item i : chat) if (i.id == id) { i.vivo = false; break; }
+        }
+        SocketChannel c = trusted;
+        if (c != null) send(c, OpenRouter.JSON.createObjectNode().put("t", "fim_msg").put("id", id).toString());
+    }
+
+    /** Esvazia o chat (o /limpar). */
+    public void clearChat() {
+        if (server == null) return;
+        synchronized (chat) { chat.clear(); }
+        SocketChannel c = trusted;
+        if (c != null) send(c, "{\"t\":\"limpar\"}");
+    }
+
+    private static String item(long id, String quem, String texto, boolean vivo) {
+        return itemNode(id, quem, texto, vivo).put("t", "msg").toString();
+    }
+
+    private static ObjectNode itemNode(long id, String quem, String texto, boolean vivo) {
+        return OpenRouter.JSON.createObjectNode().put("id", id).put("quem", quem).put("texto", texto).put("vivo", vivo);
+    }
+
+    private String history() {
+        ObjectNode n = OpenRouter.JSON.createObjectNode().put("t", "historico");
+        var a = n.putArray("itens");
+        synchronized (chat) {
+            for (Item i : chat) a.add(itemNode(i.id, i.quem, i.texto.toString(), i.vivo));
+        }
+        return n.toString();
+    }
+
     private void send(SocketChannel c, String json) {
         try {
             ByteBuffer buf = ByteBuffer.wrap((json + "\n").getBytes(StandardCharsets.UTF_8));
@@ -288,11 +443,7 @@ public class Mente implements AutoCloseable {
             }
         } catch (IOException e) {
             try { c.close(); } catch (IOException ignored) {}
-            if (trusted == c) {
-                trusted = null;
-                CompletableFuture<Decisao> f = open;
-                if (f != null) f.complete(Decisao.FECHOU);
-            }
+            dropped(c);
         }
     }
 
