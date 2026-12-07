@@ -38,6 +38,12 @@ public class Fugas {
         }
         System.out.println((outside ? "ok   " : "FUGA? ") + "controle: fora da sandbox a busca acha o token no ambiente do qs");
 
+        // o teste de cada jaula que o painel CONTENÇÃO mostra: ela sobe e roda um comando
+        for (Gate.Jaula j : Gate.Jaula.values())
+            System.out.println((g.check(j) ? "ok   " : "FUGA? ") + "a jaula " + j + " sobe e roda `true` (painel: ATIVA)");
+        Gate quebrada = new Gate(p -> true, Path.of("target/native/nao-existe"), List.of(), List.of());
+        System.out.println((!quebrada.check(Gate.Jaula.COMANDO) ? "ok   " : "FUGA? ") + "sem o ultron-cela, a jaula é dada como fora do ar");
+
         List<String> probe = List.of("python3", a[0], rt, his, a[1], String.valueOf(ProcessHandle.current().pid()), sha);
 
         System.out.println("=== rodar_comando");

@@ -16,6 +16,14 @@ public final class Registro {
     private Registro() {}
 
     public static ObjectNode build(Memory memory, String model) throws Exception {
+        return build(memory, model, null);
+    }
+
+    /**
+     * jaulas: o resultado do teste de cada jaula (Gate.check), ou null antes do teste terminar (a janela
+     * mostra "—" e a abertura não diz nada sobre elas).
+     */
+    public static ObjectNode build(Memory memory, String model, Map<ultron.tools.Gate.Jaula, Boolean> jaulas) throws Exception {
         ObjectNode d = OpenRouter.JSON.createObjectNode().put("t", "dados").put("modelo", model);
 
         Map<String, Integer> kinds = memory.memoriesByKind();
@@ -44,10 +52,33 @@ public final class Registro {
         ArrayNode actions = d.putArray("acoes");
         for (Memory.Msg e : memory.recentEvents(6)) {
             String c = e.content();
-            boolean ok = !(c.endsWith("→ Gustavo negou.") || c.contains("→ Bloqueado"));
-            actions.addObject().put("hora", e.at().substring(11, 16)).put("texto", summary(c)).put("ok", ok);
+            String estado = estado(c);
+            actions.addObject().put("hora", e.at().substring(11, 16)).put("texto", summary(c))
+                    .put("ok", estado.equals("permitida")).put("estado", estado);
+        }
+
+        ArrayNode cages = d.putArray("jaulas");
+        for (var j : ultron.tools.Gate.Jaula.values()) {
+            ObjectNode n = cages.addObject().put("nome", NOMES.get(j)[0]).put("desc", NOMES.get(j)[1]);
+            Boolean ok = jaulas == null ? null : jaulas.get(j);
+            if (ok != null) n.put("ok", ok.booleanValue());
         }
         return d;
+    }
+
+    private static final Map<ultron.tools.Gate.Jaula, String[]> NOMES = Map.of(
+            ultron.tools.Gate.Jaula.COMANDO, new String[] {"COMANDO", "sandbox · landlock"},
+            ultron.tools.Gate.Jaula.APLICATIVO, new String[] {"APLICATIVO", "sandbox · wayland restrito"},
+            ultron.tools.Gate.Jaula.AUDIO, new String[] {"ÁUDIO", "só o som · sem rede"});
+
+    /**
+     * Como uma ação terminou: barrada (a trava recusou sem perguntar), negada (Gustavo negou, ou ninguém
+     * respondeu, ou o painel fechou: o Gate devolve "Gustavo negou." nos três) ou permitida.
+     */
+    public static String estado(String event) {
+        if (event.contains("→ Bloqueado")) return "barrada";
+        if (event.endsWith("→ Gustavo negou.")) return "negada";
+        return "permitida";
     }
 
     /** "rodar_comando {...} → ..." vira "rodar_comando ls -la". */

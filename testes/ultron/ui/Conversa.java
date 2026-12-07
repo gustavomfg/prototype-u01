@@ -245,6 +245,22 @@ public class Conversa {
         check(w.get(2, TimeUnit.SECONDS).texto().equals("pela janela"), "e a mensagem da janela chega");
         check(e2.terminalAnswer() == null, "sem terminal, pedido que cairia no terminal é negado na hora");
 
+        // ------------------------------------------------------------ o registro: ações e jaulas
+        check(Registro.estado("rodar_comando {} → Bloqueado pela trava (Gustavo nem foi consultado): x").equals("barrada"),
+                "ação recusada pela trava aparece como barrada");
+        check(Registro.estado("rodar_comando {} → Gustavo negou.").equals("negada"), "ação que Gustavo negou aparece como negada");
+        check(Registro.estado("rodar_comando {} → total 4").equals("permitida"), "ação feita aparece como permitida");
+        var memDb = Files.createTempFile("ultron-conversa-", ".db");
+        try (var mem = new ultron.memory.Memory(memDb)) {
+            var semTeste = Registro.build(mem, "m", null).path("jaulas");
+            check(semTeste.size() == 3 && !semTeste.get(0).has("ok"), "antes do teste das jaulas, o status vai vazio (painel mostra —)");
+            var m = new java.util.EnumMap<ultron.tools.Gate.Jaula, Boolean>(ultron.tools.Gate.Jaula.class);
+            m.put(ultron.tools.Gate.Jaula.COMANDO, true); m.put(ultron.tools.Gate.Jaula.APLICATIVO, false); m.put(ultron.tools.Gate.Jaula.AUDIO, true);
+            var j = Registro.build(mem, "m", m).path("jaulas");
+            check(j.get(0).path("ok").asBoolean() && !j.get(1).path("ok").asBoolean(true) && j.get(2).path("nome").asString().equals("ÁUDIO"),
+                    "depois do teste, cada jaula vai com o resultado dela");
+        } finally { Files.deleteIfExists(memDb); }
+
         mente.close();
         System.out.println("conversa: " + ok + " verificações");
     }

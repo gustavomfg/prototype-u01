@@ -49,6 +49,7 @@ public final class Main {
     private static Memory memoryForFace;
     private static OpenRouter llmForFace;
     private static Voz voz;
+    private static volatile java.util.Map<Gate.Jaula, Boolean> jails; // teste das jaulas ao iniciar
     private static volatile boolean windowGone;   // a janela não subiu ou caiu
     private static StringBuilder said;            // saída do comando em curso, para ir inteira ao chat
 
@@ -71,7 +72,7 @@ public final class Main {
     private static void showData() {
         if (!mente.on() || memoryForFace == null) return;
         try {
-            mente.data(Registro.build(memoryForFace, llmForFace.model()));
+            mente.data(Registro.build(memoryForFace, llmForFace.model(), jails));
         } catch (Exception ignored) {}
     }
 
@@ -152,6 +153,14 @@ public final class Main {
             llm.counter(purpose -> { memory.countRequest(purpose); showData(); }); // requisições ao modelo
             show(Modo.REPOUSO, "");
             showData();
+            // as jaulas sobem? (um `true` em cada; o painel CONTENÇÃO só diz ATIVA depois disto)
+            Thread.ofVirtual().start(() -> {
+                var m = new java.util.EnumMap<Gate.Jaula, Boolean>(Gate.Jaula.class);
+                for (Gate.Jaula j : Gate.Jaula.values()) m.put(j, gate.check(j));
+                jails = m;
+                if (m.containsValue(false)) System.out.println(AMBER + "[jaula fora do ar: " + m + "]" + RESET);
+                showData();
+            });
             Context context = new Context(identity, memory);
             Digest digest = new Digest(memory, llm);
             Reflection reflection = new Reflection(memory, msgs -> llm.complete(msgs, "reflexão"), identity);

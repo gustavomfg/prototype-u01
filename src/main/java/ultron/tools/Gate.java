@@ -411,6 +411,21 @@ public final class Gate {
         return pb;
     }
 
+    /**
+     * A jaula sobe? Roda `true` dentro dela (bwrap + Landlock pelo ultron-cela) e confere a saída 0 em até 10 s.
+     * Comando do próprio Ultron, sem pedir permissão; o modelo não alcança isto. Falha = jaula fora do ar.
+     */
+    public boolean check(Jaula j) {
+        try {
+            Process p = sandboxed(j, Path.of(System.getProperty("java.io.tmpdir")), List.of("true"))
+                    .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+            if (!p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) { p.destroyForcibly(); return false; }
+            return p.exitValue() == 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** O prefixo que põe um comando na jaula; o chamador só acrescenta o comando. */
     List<String> jail(Jaula j, Path cwd) throws Blocked, IOException {
         if (!Files.isExecutable(cela)) throw new Blocked("sandbox incompleta: falta " + cela + " (rode ./ultron para compilar)");
