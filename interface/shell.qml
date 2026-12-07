@@ -36,8 +36,8 @@ ShellRoot {
     property bool armed: false
     readonly property bool asking: request !== null
     property bool windowOpen: Quickshell.env("ULTRON_MENTE_JANELA") === "1"
-    // a janela nova (Hud.qml, em hud.json): em demonstração até ser aprovada; ULTRON_HUD=1 liga
-    readonly property bool hud: Quickshell.env("ULTRON_HUD") === "1"
+    // a janela é o HUD (Hud.qml, em hud.json); ULTRON_HUD=0 volta para a janela anterior
+    readonly property bool hud: Quickshell.env("ULTRON_HUD") !== "0"
     property bool drawerOpen: false
     // voz: desligada por padrão; quem fala e lembra a escolha é o Java (TTS local na sandbox); aqui só o botão
     property bool voiceOn: false

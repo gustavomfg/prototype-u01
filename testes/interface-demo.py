@@ -322,7 +322,7 @@ try:
         check(w is not None, "a janela aparece no Hyprland com a classe 'ultron'")
         if w:
             check(w["floating"], "abre flutuante (tamanho fixo), sem regra no Hyprland")
-            tam = [1200, 760] if os.environ.get("ULTRON_HUD") == "1" else [980, 720]
+            tam = [1200, 760] if os.environ.get("ULTRON_HUD") != "0" else [980, 720]
             check(w["size"] == tam, f"tamanho próprio {tam[0]}×{tam[1]} (veio {w['size']})")
             mon = next(m for m in json.loads(subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True).stdout)
                        if m["id"] == w["monitor"])

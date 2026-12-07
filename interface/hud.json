@@ -1,7 +1,7 @@
 {
   "_": "HUD da janela de conversa (interface/Hud.qml). Recarrega ao salvar. Tempos em segundos; cores em #rrggbb.",
 
-  "tema": "ambar",
+  "tema": "vermelho",
   "_tema": "ambar | vermelho",
 
   "temas": {
