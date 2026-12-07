@@ -66,15 +66,15 @@ Item {
         tempos: { transicao: 0.8, rapido: 0.25, abertura: 3.0, digitar: 1.7, reacao: 1.8, dados_hz: 2, cursor: 1.1, armar_pedido: 0.8 },
         requisicoes: { limite_dia: 50 },
         fundo: { modo: "vivo", monocromatico: false, fps: 24, fps_repouso: 12, resolucao: 0.5, x: null, y: 0.43, raio: 58,
-                 fumaca: 0.6, estrelas: 0.7, giro: 0.035, lacre_angulo: -32, lacre_largura: 0.34,
+                 fumaca: 0.6, estrelas: 0.7, giro: 0.035,
                  nucleo: "#ffe9b8", cinza: "#d6d6d2" },
         estados: {
-            repouso:   { brilho: 0.55, giro: 1.0, fumaca: 0.75, respira: 0.10, lacre: 0, largura: 1, hud: 0 },
-            pensando:  { brilho: 0.80, giro: 2.4, fumaca: 1.0, respira: 0.35, lacre: 0, largura: 1, hud: 0.35 },
-            falando:   { brilho: 0.85, giro: 1.6, fumaca: 0.9, respira: 0.10, lacre: 0, largura: 1, hud: 0.4, voz: 0.55 },
-            pedindo:   { brilho: 1.25, giro: 1.3, fumaca: 1.25, respira: 0.25, lacre: 0, largura: 0.6, hud: 1, pedido: 1 },
-            permitido: { brilho: 1.05, giro: 1.6, fumaca: 1.0, respira: 0, lacre: 0.55, largura: 1, hud: 0.5, abertura: 1.12 },
-            negado:    { brilho: 0.18, giro: 0.6, fumaca: 0.45, respira: 0, lacre: 0, largura: 1.25, hud: 0.3, escuro: 1, rapido: true }
+            repouso:   { brilho: 0.55, giro: 1.0, fumaca: 0.75, respira: 0.10, hud: 0 },
+            pensando:  { brilho: 0.80, giro: 2.4, fumaca: 1.0, respira: 0.35, hud: 0.35 },
+            falando:   { brilho: 0.85, giro: 1.6, fumaca: 0.9, respira: 0.10, hud: 0.4, voz: 0.55 },
+            pedindo:   { brilho: 1.25, giro: 1.3, fumaca: 1.25, respira: 0.25, hud: 1, pedido: 1 },
+            permitido: { brilho: 1.05, giro: 1.6, fumaca: 1.0, respira: 0, hud: 0.5, abertura: 1.12 },
+            negado:    { brilho: 0.18, giro: 0.6, fumaca: 0.45, respira: 0, hud: 0.3, escuro: 1, rapido: true }
         }
     })
     property var cfg: padrao
@@ -100,8 +100,9 @@ Item {
         }
     }
 
-    // as cores do tema escolhido; os papéis (pedindo, permitido, negado) são os mesmos nos dois temas
-    readonly property var c: Object.assign({}, cfg.temas.ambar, cfg.temas[cfg.tema] ?? {}, cfg.papeis)
+    // as cores do tema escolhido; os papéis (pedindo, permitido, negado) são os mesmos nos dois temas,
+    // salvo o que o tema trocar em "papeis" (o vermelho usa um negado mais vivo, para não confundir com a identidade)
+    readonly property var c: Object.assign({}, cfg.temas.ambar, cfg.temas[cfg.tema] ?? {}, cfg.papeis, (cfg.temas[cfg.tema] ?? {}).papeis ?? {})
     readonly property string mono: monoFont.name
     readonly property int fs: Math.max(13, cfg.fonte.tamanho)
     readonly property int fr: Math.max(13, cfg.fonte.rotulo)
@@ -143,8 +144,6 @@ Item {
         property real giro: 1
         property real fumaca: 0.75
         property real respira: 0.1
-        property real lacre: 0
-        property real largura: 1
         property real abertura: 1
         property real hud: 0
         property real vozk: 0
@@ -169,8 +168,6 @@ Item {
         vai("giro", e.giro ?? 1);
         vai("fumaca", e.fumaca ?? 0.75);
         vai("respira", e.respira ?? 0.1);
-        vai("lacre", e.lacre ?? 0);
-        vai("largura", e.largura ?? 1);
         vai("abertura", e.abertura ?? 1);
         vai("hud", e.hud ?? 0);
         vai("vozk", clima === "falando" ? (e.voz ?? 0.5) : 0);
@@ -257,6 +254,7 @@ Item {
     // ------------------------------------------------------------------ fundo: o buraco negro
     Rectangle { anchors.fill: parent; color: hud.c.fundo }
 
+    readonly property real brilhoAnel: Number(c.brilho_anel ?? 1) || 1    // o anel de cada tema (o vermelho pede um pouco mais)
     readonly property bool mono2: cfg.fundo.monocromatico === true
     readonly property color corFundo: mono2 ? cfg.fundo.cinza : c.fumaca
     readonly property color corAnel: mono2 ? cfg.fundo.cinza : mix(c.anel, c.pedindo, hud.s.pedido)
@@ -318,12 +316,9 @@ Item {
         fragmentShader: Qt.resolvedUrl("shaders/anel.frag.qsb")
         property real lado: ladoPx
         property real raio: hud.raio
-        property real brilho: hud.s.brilho
+        property real brilho: hud.s.brilho * hud.brilhoAnel
         property real pulso: hud.pulso
         property real abertura: hud.s.abertura
-        property real lacre: hud.s.lacre
-        property real largura: hud.cfg.fundo.lacre_largura * hud.s.largura
-        property real angulo: hud.cfg.fundo.lacre_angulo * Math.PI / 180
         property color cor: hud.corAnel
         property color nucleo: hud.corNucleo
         property color base: hud.c.fundo
@@ -992,12 +987,41 @@ Item {
         }
     }
 
-    // ------------------------------------------------------------------ negado: o painel escurece
+    // ------------------------------------------------------------------ negado: o painel inteiro escurece
+    // Por cima do véu, só o que diz "negado": a moldura da janela e o indicador, no vermelho do negado
+    // (no tema vermelho, mais vivo que o vermelho da identidade), sempre com o ✕.
     Rectangle {
         anchors.fill: parent
         color: hud.c.fundo
-        opacity: 0.38 * hud.s.escuro
+        opacity: hud.escurecer * hud.s.escuro
         visible: opacity > 0.01
+    }
+    readonly property real escurecer: Number(cfg.paineis.escurecer_negado ?? 0.55)
+    Item {
+        anchors.fill: parent
+        opacity: hud.s.escuro
+        visible: opacity > 0.01
+        Rectangle {
+            anchors { fill: parent; margins: hud.m / 2 }
+            color: "transparent"
+            border.width: 2
+            border.color: hud.al(hud.c.negado, 0.85)
+        }
+        Rectangle {
+            x: contencao.x + 14 + indicador.x
+            y: contencao.y + 36 + indicador.parent.y + indicador.y
+            width: indicador.width; height: indicador.height
+            color: Qt.rgba(0, 0, 0, 0)
+            Rectangle { anchors.fill: parent; color: hud.c.fundo }
+            Rectangle { anchors.fill: parent; color: hud.al(hud.c.negado, 0.16); border.width: 2; border.color: hud.c.negado }
+            Rotulo { x: 12; y: 8; text: "PEDIDO"; color: hud.c.negado }
+            Text {
+                x: 12; y: 30
+                text: "✕ NEGADO"
+                color: hud.c.negado
+                font.family: hud.mono; font.pixelSize: hud.fs; font.weight: Font.DemiBold; font.letterSpacing: 2
+            }
+        }
     }
 
     // ------------------------------------------------------------------ abertura: uma frase, digitada

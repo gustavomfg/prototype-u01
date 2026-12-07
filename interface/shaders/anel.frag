@@ -1,7 +1,7 @@
 #version 440
-// O anel do buraco negro e o lacre (a barra escura diagonal na frente dele). Original do Ultron.
+// O anel do buraco negro. Original do Ultron.
 // Desenhado num quadrado em volta do buraco, em resolução cheia, por cima do fundo:
-// a luz soma (alfa 0), o disco e o lacre cobrem.
+// a luz soma (alfa 0), o disco cobre.
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {
@@ -12,12 +12,9 @@ layout(std140, binding = 0) uniform buf {
     float brilho;      // intensidade
     float pulso;       // 0..1: respiração ou voz
     float abertura;    // 1 = normal; >1 o anel abre
-    float lacre;       // deslocamento do lacre (em raios), 0 = em cima do centro
-    float largura;     // meia largura do lacre (em raios)
-    float angulo;      // inclinação do lacre (rad)
     vec4 cor;          // âmbar (ou cinza)
     vec4 nucleo;       // miolo do anel (branco-âmbar)
-    vec4 base;         // cor do fundo (para o disco e o lacre)
+    vec4 base;         // cor do fundo (para o disco)
 };
 
 void main() {
@@ -45,16 +42,6 @@ void main() {
     g *= 1.0 - disco;
 
 
-    // o lacre: uma faixa escura atravessando o anel, com fios finos nas bordas
-    vec2 n = vec2(-sin(angulo), cos(angulo));
-    vec2 t = vec2(cos(angulo), sin(angulo));
-    float dn = dot(p / raio, n) - lacre;
-    float dt = abs(dot(p / raio, t));
-    float ponta = 1.0 - smoothstep(1.6, 2.9, dt);           // termina antes da borda do quadrado
-    float faixa = (1.0 - smoothstep(largura - 0.6 / raio, largura + 0.6 / raio, abs(dn))) * ponta;
-    float borda = exp(-pow((abs(dn) - largura) * raio / 0.8, 2.0)) * ponta;
-
-    float a = max(disco, faixa * 0.93);
-    vec3 c = g * (1.0 - faixa * 0.93) + base.rgb * a + cor.rgb * borda * 0.28 * brilho;
-    fragColor = vec4(c, a) * qt_Opacity;
+    vec3 c = g + base.rgb * disco;
+    fragColor = vec4(c, disco) * qt_Opacity;
 }
