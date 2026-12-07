@@ -36,13 +36,16 @@ ShellRoot {
     property bool armed: false
     readonly property bool asking: request !== null
     property bool windowOpen: Quickshell.env("ULTRON_MENTE_JANELA") === "1"
+    // a janela nova (Hud.qml, em hud.json): em demonstração até ser aprovada; ULTRON_HUD=1 liga
+    readonly property bool hud: Quickshell.env("ULTRON_HUD") === "1"
     property bool drawerOpen: false
     // voz: desligada por padrão; quem fala e lembra a escolha é o Java (TTS local na sandbox); aqui só o botão
     property bool voiceOn: false
     property string notice: ""           // aviso curto no balão (ex.: "voz ligada")
     readonly property bool testing: Quickshell.env("ULTRON_MENTE_TESTE") === "1" // só a demonstração liga
 
-    ListModel { id: chat }               // { mid, who: voce|ultron|sistema|evento, text, live }
+    ListModel { id: chat }
+    property alias chatModel: chat       // para o HUD (lá dentro, "chat" é a propriedade dele)               // { mid, who: voce|ultron|sistema|evento, text, live }
 
     function setVoice(on) {
         root.voiceOn = on;
@@ -539,22 +542,50 @@ ShellRoot {
         title: "Ultron"
         color: root.ink
         // tamanho fixo: o Hyprland trata como janela de tamanho fixo e a abre flutuante e centralizada
-        implicitWidth: 980
-        implicitHeight: 720
-        minimumSize: Qt.size(980, 720)
-        maximumSize: Qt.size(980, 720)
+        implicitWidth: root.hud ? 1200 : 980
+        implicitHeight: root.hud ? 760 : 720
+        minimumSize: root.hud ? Qt.size(1200, 760) : Qt.size(980, 720)
+        maximumSize: root.hud ? Qt.size(1200, 760) : Qt.size(980, 720)
         // fechar a janela só volta ao ícone: não encerra o Ultron nem responde pedido aberto
         onVisibleChanged: {
             if (!visible) root.windowOpen = false;
             // abre já recebendo o teclado, menos com pedido aberto: aí o foco fica no corpo da janela (que só
             // conhece o Esc) e vai ao campo só por clique, mesmo que o campo estivesse com ele antes de fechar
-            else Qt.callLater(() => root.asking ? bigFace.forceActiveFocus() : input.forceActiveFocus());
+            else Qt.callLater(() => root.asking ? root.windowFace().forceActiveFocus() : root.field().forceActiveFocus());
+        }
+
+        // o HUD: só entradas e saídas; as mesmas funções da janela anterior (send, answer, setVoice)
+        Loader {
+            id: hudLoader
+            anchors.fill: parent
+            active: root.hud
+            sourceComponent: Component {
+                Hud {
+                    estado: root.mode
+                    pedido: root.request
+                    armado: root.armed
+                    veredito: root.verdict
+                    voz: root.voiceOn
+                    nivel: root.voiceLevel
+                    dados: root.data
+                    chat: root.chatModel
+                    ligado: root.linked
+                    aberto: big.visible
+                    aviso: root.flashText !== "" ? root.flashText : root.notice
+                    enviar: function (t) { return root.send(t); }
+                    onResponder: allow => root.answer(allow)
+                    onAlternarVoz: root.setVoice(!root.voiceOn)
+                    onFechar: root.windowOpen = false
+                }
+            }
         }
 
         Item {
             id: bigFace
             anchors.fill: parent
-            focus: true
+            visible: !root.hud
+            enabled: !root.hud
+            focus: !root.hud
             // Esc fecha a janela. Só isso: nenhuma tecla decide pedido.
             Keys.onEscapePressed: event => { root.windowOpen = false; event.accepted = true; }
 
@@ -1128,15 +1159,19 @@ ShellRoot {
     // Ligado só com ULTRON_MENTE_TESTE=1 (o Java nunca define): a demonstração digita no campo pelo
     // mesmo caminho do Enter, abre a gaveta e salva retratos. Sem a variável, {"t":"teste"} é ignorado.
     readonly property string portraits: Quickshell.env("ULTRON_MENTE_RETRATO") ?? ""
+    // a janela em uso (a anterior ou o HUD): o campo de texto e o que se fotografa
+    function field() { return root.hud && hudLoader.item ? hudLoader.item.campo : input; }
+    function windowFace() { return root.hud && hudLoader.item ? hudLoader.item : bigFace; }
     function test(m) {
+        const input = root.field();
         if (m.acao === "digitar") { input.text = String(m.texto ?? ""); input.cursorPosition = input.text.length; }
-        else if (m.acao === "enter") bigFace.enter(m.shift === true);
+        else if (m.acao === "enter") (root.hud ? hudLoader.item : bigFace).enter(m.shift === true);
         else if (m.acao === "gaveta") root.drawerOpen = m.aberta === true;
         else if (m.acao === "janela") root.windowOpen = m.aberta === true;
-        else if (m.acao === "rolar") list.positionViewAtBeginning();
+        else if (m.acao === "rolar") { if (root.hud) hudLoader.item.rolarInicio(); else list.positionViewAtBeginning(); }
         else if (m.acao === "retrato" && root.portraits !== "") {
             const name = String(m.nome ?? "retrato").replace(/[^a-z0-9-]/g, "");
-            if (big.visible) bigFace.grabToImage(r => r.saveToFile(root.portraits + "/janela-" + name + ".png"));
+            if (big.visible) root.windowFace().grabToImage(r => r.saveToFile(root.portraits + "/janela-" + name + ".png"));
             cornerFace.grabToImage(r => r.saveToFile(root.portraits + "/icone-" + name + ".png"));
         } else if (m.acao === "campo") {
             // devolve o que está no campo e o foco, para o teste conferir
@@ -1157,7 +1192,7 @@ ShellRoot {
             const n = String(root.frame++).padStart(5, "0");
             const name = root.asking ? "pedindo" : root.mode;
             const file = root.film + "/" + n + "-" + name + ".png";
-            if (big.visible) bigFace.grabToImage(r => r.saveToFile(file), Qt.size(720, Math.round(720 * bigFace.height / Math.max(1, bigFace.width))));
+            if (big.visible) root.windowFace().grabToImage(r => r.saveToFile(file), Qt.size(720, Math.round(720 * big.height / Math.max(1, big.width))));
             else icon.grabToImage(r => r.saveToFile(file), Qt.size(144, 144));
         }
     }
