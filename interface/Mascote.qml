@@ -5,9 +5,9 @@
 // parâmetro da expressão se aproxima do alvo com a mesma constante (transicao_s), a piscada vem sozinha em
 // intervalos sorteados, a reação toca por reacao_s e volta ao estado de fundo, e a respiração nunca para.
 //
-// Camadas: o corpo vem pronto do Blender (mascote/blender/montar.py → interface/mascote/corpo*.png, com
-// sombra macia e fundo transparente); olhos, sobrancelha e boca são desenhados aqui, com as mesmas fórmulas
-// de mascote/marota.py, sobre uma tela de 512×512 (o PNG cobre 640×640, com 64 px de folga para a sombra).
+// Camadas: o corpo vem pronto do Blender (mascote/blender/montar.py → interface/mascote/corpo.png, com
+// sombra macia e fundo transparente); o anel âmbar do pedido, olhos, sobrancelha e boca são desenhados aqui,
+// com as mesmas fórmulas de mascote/marota.py, sobre uma tela de 512×512 (o PNG cobre 640×640, com 64 px de folga para a sombra).
 // Geometria, cores e tempos em mascote.json (recarrega ao salvar).
 import QtQuick
 import QtQuick.Shapes
@@ -73,6 +73,7 @@ Item {
             pisE: Number(p[0]), pisD: Number(p[1]), subida: Number(s.subida ?? 0), angulo: Number(s.angulo ?? 0),
             largura: Number(b.largura ?? 60), curva: Number(b.curva ?? 0), inclinacao: Number(b.inclinacao ?? 0),
             bocaAbre: Number(b.abertura ?? 0), onda: Number(b.onda ?? 0), dx: Number(b.dx ?? 0),
+            redondo: Number(b.redondo ?? 0),
             contorno: nome === "pedindo" ? Number(m.tempos.contorno_ambar_pedindo) : 0
         };
     }
@@ -180,6 +181,15 @@ Item {
                            baixo.slice().reverse(), ponta(cima[0], baixo[0], -1).reverse());
     }
 
+    // o anel do pedido (fixo: só muda quando o mascote.json muda)
+    readonly property var ring: {
+        const c = m.cfg?.corpo, a = m.cfg?.anel;
+        if (!c || !a) return { pts: [], espessura: 0 };
+        const d = a.folga + a.espessura / 2;
+        const pts = m.superelipse(c.cx, c.cy, c.largura / 2 + d, c.altura / 2 + d, c.expoente, 96);
+        return { pts: pts.concat([pts[0]]), espessura: a.espessura };
+    }
+
     function draw() {
         const g = m.cfg, c = m.cur;
         const o = g.olhos, n = g.traco.olho_expoente;
@@ -202,13 +212,14 @@ Item {
 
         const bm = g.boca, w = c.largura, abre = Math.min(1, c.bocaAbre + m.voz * 0.6), up = [], low = [];
         for (let i = 0; i < m.nLinha; i++) {
-            const t = i / (m.nLinha - 1), u = 2 * t - 1;
+            const t = i / (m.nLinha - 1), u = -Math.cos(Math.PI * t);   // mais denso nas pontas
+            const perfil = (1 - c.redondo) * (1 - u * u) + c.redondo * Math.sqrt(Math.max(0, 1 - u * u)); // parábola → semicírculo
             const x = bm.x + c.dx + u * w / 2;
-            const y = bm.y + c.inclinacao * u * w + c.curva * (1 - u * u) * w * 0.5 + c.onda * w * Math.sin(4 * Math.PI * t);
+            const y = bm.y + c.inclinacao * u * w + c.curva * perfil * w * 0.5 + c.onda * w * Math.sin(4 * Math.PI * t);
             up.push(Qt.point(x, y));
-            low.push(Qt.point(x, y + abre * bm.profundidade * (1 - u * u)));
+            low.push(Qt.point(x, y + abre * bm.profundidade * perfil));
         }
-        m.pts = [eyes[0], eyes[1], m.fita(brow, brow, g.traco.sobrancelha_espessura), m.fita(up, low, g.traco.boca_espessura)];
+        m.pts = [eyes[0], eyes[1], m.fita(brow, brow, g.traco.sobrancelha_espessura), m.fita(up, low, g.traco.boca_espessura * (1 - c.redondo))]   // no "o" a fita some: só o círculo;
         m.glints = glints;
     }
 
@@ -235,12 +246,30 @@ Item {
                 source: Qt.resolvedUrl("mascote/corpo.png")
                 smooth: true; mipmap: true
             }
-            Image {   // o contorno âmbar do pedido, em cima do corpo comum
-                x: -64; y: -64; width: 640; height: 640
-                source: Qt.resolvedUrl("mascote/corpo-pedindo.png")
-                smooth: true; mipmap: true
+            // o anel âmbar do pedido: em volta do corpo, âmbar puro, com o mesmo brilho dos traços
+            Shape {
+                anchors.fill: parent
+                preferredRendererType: Shape.CurveRenderer
                 opacity: m.cur?.contorno ?? 0
                 visible: opacity > 0.01
+                ShapePath {
+                    fillColor: "transparent"
+                    strokeColor: Qt.rgba(m.ambar.r, m.ambar.g, m.ambar.b, 0.10)
+                    strokeWidth: m.ring.espessura + 22
+                    PathPolyline { path: m.ring.pts }
+                }
+                ShapePath {
+                    fillColor: "transparent"
+                    strokeColor: Qt.rgba(m.ambar.r, m.ambar.g, m.ambar.b, 0.22)
+                    strokeWidth: m.ring.espessura + 8
+                    PathPolyline { path: m.ring.pts }
+                }
+                ShapePath {
+                    fillColor: "transparent"
+                    strokeColor: m.ambar
+                    strokeWidth: m.ring.espessura
+                    PathPolyline { path: m.ring.pts }
+                }
             }
 
             // o rosto: cada peça com dois contornos largos e translúcidos por baixo, que fazem o brilho âmbar

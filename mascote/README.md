@@ -1,7 +1,7 @@
 # Marota: o mascote do Ultron
 
 Uma carinha de grafite (`#2b2e38`) com olhos, uma sobrancelha só e um sorriso de lado em âmbar (`#f2a93b`).
-Corpo em squircle, volume de plástico fosco, sombra macia. Seis expressões: repouso, pensando, falando,
+Corpo redondo, levemente achatado (superelipse n = 2,2, 404 × 356), volume de plástico fosco, sombra macia. Seis expressões: repouso, pensando, falando,
 pedindo, permitido e negado.
 
 Fonte única: **`interface/mascote.json`**. Ali ficam a geometria (numa tela de 512×512), as cores, as
@@ -15,16 +15,16 @@ salvar. Os passos abaixo regeneram a arte a partir dele.
 | `figma/` | a folha de modelo e as expressões exportadas do Figma | ver `figma/arquivo-figma.txt` |
 | `blender/montar.py` | monta a versão 3D: corpo, peças do rosto com shape keys, luz, sombra e câmera | ver abaixo |
 | `blender/marota.blend` | o arquivo gerado (shape keys por expressão em olhos, sobrancelha e boca) | ver abaixo |
-| `render/` | os PNGs transparentes: `corpo.png`, `corpo-pedindo.png`, `marota-<expressão>.png`, `marota-3d.png` | ver abaixo |
+| `render/` | os PNGs transparentes: `corpo.png`, `marota-<expressão>.png`, `marota-3d.png` | ver abaixo |
 
 ```bash
 blender -b --factory-startup --python mascote/blender/montar.py -- --render --salvar
 ```
 
-Leva uns 3 minutos na CPU (12 núcleos). Depois copie as duas camadas do corpo para o overlay:
+Leva uns 3 minutos na CPU (12 núcleos). Depois copie o corpo para o overlay:
 
 ```bash
-cp mascote/render/corpo.png mascote/render/corpo-pedindo.png interface/mascote/
+cp mascote/render/corpo.png interface/mascote/
 ```
 
 ## Como o overlay usa
@@ -32,8 +32,9 @@ cp mascote/render/corpo.png mascote/render/corpo-pedindo.png interface/mascote/
 O QtQuick3D não está instalado, então o overlay não carrega o modelo 3D. Ele monta a Marota em camadas
 (`interface/Mascote.qml`):
 
-- **corpo**: o PNG do Blender, com sombra e fundo transparente. A versão com contorno âmbar
-  (`corpo-pedindo.png`) entra por cima, em fade, no pedido.
+- **corpo**: o PNG do Blender, com sombra e fundo transparente.
+- **anel do pedido**: desenhado ao vivo em volta do corpo, em âmbar puro (`anel` no `mascote.json`), entra em
+  fade no pedido.
 - **rosto**: olhos, sobrancelha e boca desenhados ao vivo (QtQuick.Shapes) com as fórmulas de `marota.py`,
   mais um brilho âmbar e as gotas de vidro nos olhos.
 

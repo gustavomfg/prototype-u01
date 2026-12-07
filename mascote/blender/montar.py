@@ -9,10 +9,10 @@ O que monta:
   com uma shape key por expressão (mesma contagem de pontos do desenho), para animar à mão;
 - luz suave (área grande em cima à esquerda, preenchimento, recorte frio atrás) e uma parede atrás que
   só recebe a sombra (fundo transparente);
-- luzes de recorte âmbar (coleção "pedindo") para o contorno forte do pedido.
+- o anel âmbar do pedido (coleção "pedindo"), um tubo emissivo em volta do corpo.
 
 Renders (mascote/render/), 640×640, câmera ortográfica de frente; pixel = coordenada do desenho + 64:
-- corpo.png: só o corpo, com sombra; corpo-pedindo.png: o corpo com o contorno âmbar, sem sombra (camadas do overlay);
+- corpo.png: só o corpo, com sombra (a camada do overlay; o anel do pedido o overlay desenha ao vivo);
 - marota-<expressão>.png: as 6 expressões completas;
 - marota-3d.png: três quartos, para ver o volume.
 """
@@ -151,15 +151,25 @@ def corpo(col):
 ESPESSURA = 0.035   # relevo do traço sobre a superfície
 
 
+def plano(contorno):
+    """Y da frente da peça: um plano à frente do ponto mais saliente do corpo sob ela (borda e centro).
+
+    No corpo redondo a superfície abaula no meio da peça; com a frente plana assim, o corpo não a atravessa."""
+    X = [para3d(x, y)[0] for x, y in contorno]
+    Z = [para3d(x, y)[1] for x, y in contorno]
+    amostras = [frente(a, b) for a, b in zip(X, Z)] + [frente(sum(X) / len(X), sum(Z) / len(Z))]
+    return min(amostras) - ESPESSURA
+
+
 def malha_traco(nome, contorno, col, mat):
     """Uma peça plana (frente + verso + lados) a partir de um contorno fechado, colada na frente do corpo."""
     bm = bmesh.new()
     frente_v, verso_v = [], []
+    y0 = plano(contorno)
     for x, y in contorno:
         X, Z = para3d(x, y)
-        yf = frente(X, Z)
-        frente_v.append(bm.verts.new((X, yf - ESPESSURA, Z)))
-        verso_v.append(bm.verts.new((X, yf + 0.02, Z)))
+        frente_v.append(bm.verts.new((X, y0, Z)))
+        verso_v.append(bm.verts.new((X, frente(X, Z) + 0.02, Z)))
     n = len(contorno)
     bm.faces.new(frente_v)
     bm.faces.new(list(reversed(verso_v)))
@@ -177,10 +187,10 @@ def malha_traco(nome, contorno, col, mat):
 
 def posicoes(contorno):
     out = []
+    y0 = plano(contorno)
     for x, y in contorno:
         X, Z = para3d(x, y)
-        yf = frente(X, Z)
-        out.append((X, yf - ESPESSURA, Z))
+        out.append((X, y0, Z))
     for x, y in contorno:
         X, Z = para3d(x, y)
         out.append((X, frente(X, Z) + 0.02, Z))
@@ -230,16 +240,36 @@ def apontar(ob, alvo=(0, 0, 0)):
     ob.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
 
 
+def anel(col):
+    """pedindo: um anel âmbar em volta do corpo (tubo emissivo na linha da silhueta), sem sombra."""
+    a = m["anel"]
+    d = (a["folga"] + a["espessura"] / 2) / 100
+    cu = bpy.data.curves.new("anel", "CURVE")
+    cu.dimensions = "3D"
+    cu.bevel_depth = a["espessura"] / 200
+    cu.bevel_resolution = 4
+    sp = cu.splines.new("POLY")
+    pts = M.superelipse(0, 0, A + d, B + d, N_FRENTE, 192)
+    sp.points.add(len(pts) - 1)
+    for p, (x, z) in zip(sp.points, pts):
+        p.co = (x, 0, -z, 1)
+    sp.use_cyclic_u = True
+    ob = bpy.data.objects.new("anel", cu)
+    ob.data.materials.append(bpy.data.materials["traço âmbar"])
+    ob.visible_shadow = False
+    col.objects.link(ob)
+    return ob
+
+
 def palco(col, col_pedindo):
     k = luz(col, "chave", (-2.8, -5.0, 4.0), (0, 0, 0), 1000, 8.0)
     apontar(k)
-    f = luz(col, "preenchimento", (4.0, -3.5, -0.5), (0, 0, 0), 180, 5.0, (0.85, 0.9, 1.0))
+    # preenchimento fraco e largo: um reflexo grande e duro aqui lavava a borda direita
+    f = luz(col, "preenchimento", (4.5, -3.0, -0.5), (0, 0, 0), 60, 10.0, (0.85, 0.9, 1.0))
     apontar(f)
-    r = luz(col, "recorte", (2.5, 3.5, 3.0), (0, 0, 0), 350, 2.0, (0.75, 0.82, 1.0))
+    r = luz(col, "recorte", (2.5, 3.5, 3.0), (0, 0, 0), 110, 4.0, (0.75, 0.82, 1.0))
     apontar(r)
-    for i, (x, z) in enumerate(((-3.4, 1.6), (3.4, 1.6), (-3.4, -1.6), (3.4, -1.6))):   # rasantes nas bordas
-        a = luz(col_pedindo, f"recorte âmbar {i + 1}", (x, 0.6, z), (0, 0, 0), 350, 1.2, hexcor(COR["ambar"])[:3])
-        apontar(a)
+    anel(col_pedindo)
     # parede logo atrás: só recebe sombra (fundo transparente); perto, a sombra fica curta e cabe no quadro
     bpy.ops.mesh.primitive_plane_add(size=20, location=(0, PROF + 0.06, 0), rotation=(math.radians(90), 0, 0))
     parede = bpy.context.active_object
@@ -297,12 +327,6 @@ def montar():
     ob_corpo = corpo(col_m)
     obs = tracos(col_t)
     cam, cam3 = palco(col_p, col_ped)
-    # light linking: o recorte âmbar só acende a Marota, nunca a parede (senão vira halo branco no PNG)
-    recebe = bpy.data.collections.new("recebe âmbar")
-    for ob in [ob_corpo] + obs:
-        recebe.objects.link(ob)
-    for luz_ambar in col_ped.objects:
-        luz_ambar.light_linking.receiver_collection = recebe
     cena.camera = cam
     render_cfg(cena)
     expressao(obs, "repouso")
@@ -328,7 +352,7 @@ def aparar(caminho):
     dx = (xs + 0.5 - (C["cx"] + 64)) / (C["largura"] / 2)
     dy = ((h - 1 - ys) + 0.5 - (C["cy"] + 64)) / (C["altura"] / 2)        # as linhas do Blender vêm de baixo
     s = (np.abs(dx) ** N_FRENTE + np.abs(dy) ** N_FRENTE) ** (1 / N_FRENTE)
-    t = np.clip((s - 1.06) / (1.5 - 1.06), 0, 1)
+    t = np.clip((s - 1.14) / (1.55 - 1.14), 0, 1)   # depois do anel do pedido, antes da borda do quadro
     px[..., 3] *= 1 - t * t * (3 - 2 * t)
     img.pixels.foreach_set(px.ravel())
     img.filepath_raw = caminho
@@ -347,16 +371,11 @@ def renderizar(cena, obs, cam, cam3, col_t, col_ped):
         if cena.camera == cam:
             aparar(cena.render.filepath)
 
-    parede = bpy.data.objects["sombra (parede)"]
 
     cena.camera = cam
     esconder(col_ped, True)
     esconder(col_t, True)
     foto("corpo.png")
-    esconder(col_ped, False)
-    parede.hide_render = True          # só o corpo com o contorno: entra por cima de corpo.png, sem sombra dobrada
-    foto("corpo-pedindo.png")
-    parede.hide_render = False
     esconder(col_ped, True)
     esconder(col_t, False)
     for nome in m["expressoes"]:

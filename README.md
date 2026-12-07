@@ -90,7 +90,7 @@ não rodam em X11 e apps Flatpak não abrem (o bwrap aninhado é barrado).
 
 ## A Mente na tela: a Marota
 `interface/shell.qml` (Quickshell) com o mascote em `interface/Mascote.qml`. A Marota é uma carinha de
-grafite em squircle com olhos, uma sobrancelha só e um sorriso de lado em âmbar. Tem volume de plástico fosco,
+grafite, redonda e levemente achatada, com olhos, uma sobrancelha só e um sorriso de lado em âmbar. Tem volume de plástico fosco,
 sombra macia e uma respiração lenta. Fica ancorada no canto e não anda pela tela.
 
 ![As seis expressões da Marota](mascote/figma/expressoes.png)
@@ -99,7 +99,7 @@ sombra macia e uma respiração lenta. Fica ancorada no canto e não anda pela t
   - repouso: olhos semicerrados, boca mínima;
   - pensando: olhar para cima e de lado, boca ondulada;
   - falando: a boca abre e fecha com o nível da voz;
-  - pedindo: olhos grandes, sobrancelha alta, contorno âmbar forte;
+  - pedindo: olhos grandes, sobrancelha alta, boca em "o" redondo, anel âmbar em volta;
   - permitido: sorriso curto e piscada;
   - negado: sobrancelha franzida, boca para baixo, olhar desviado.
 
@@ -109,7 +109,7 @@ sombra macia e uma respiração lenta. Fica ancorada no canto e não anda pela t
   nunca anima direto.
 - **Camadas** (o QtQuick3D não está instalado):
   - o corpo é um PNG renderizado no Blender, transparente e com sombra;
-  - o contorno âmbar do pedido é outro PNG, que entra em fade;
+  - o anel âmbar do pedido é desenhado ao vivo, em âmbar puro, e entra em fade;
   - olhos, sobrancelha e boca são desenhados ao vivo (QtQuick.Shapes) com as mesmas fórmulas do desenho, com
     brilho âmbar e gotas de vidro.
 - **`interface/mascote.json`:** geometria, cores, as 6 expressões e os tempos (transição, reação, piscada,
@@ -135,7 +135,7 @@ Ela some enquanto a gaveta está aberta.
   "reverter", "lembrar agora", "refletir", "limpar conversa" e "encerrar o Ultron". O que apaga ou encerra
   pede um segundo clique ("apagar?", "voltar?", "encerrar?"). Todos os controles mandam o mesmo texto que você
   digitaria (`/esquecer 3`, `/lembrar`...), pelo mesmo caminho do campo.
-- **O ícone:** a Marota com 88×88 no canto inferior direito; no pedido, ganha o contorno âmbar.
+- **O ícone:** a Marota com 88×88 no canto inferior direito; no pedido, ganha o anel âmbar.
   Clique esquerdo abre e fecha a janela; direito liga e desliga a voz. É uma camada `Top` sem teclado
   (`keyboardFocus: None`): não rouba foco e fica abaixo de janelas em tela cheia; só com um pedido aberto e a
   janela fechada ela sobe para `Overlay`. Isso eu não testei com uma janela em tela cheia.
