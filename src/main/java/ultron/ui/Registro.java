@@ -15,6 +15,8 @@ import ultron.memory.Memory;
 public final class Registro {
     private Registro() {}
 
+    static final int MAX_MEMORIAS = 200, MAX_REFLEXOES = 8;
+
     public static ObjectNode build(Memory memory, String model) throws Exception {
         return build(memory, model, null);
     }
@@ -33,8 +35,21 @@ public final class Registro {
                 .put("mundo", kinds.getOrDefault("mundo", 0))
                 .put("si", kinds.getOrDefault("si", 0));
 
+        // para os botões do REGISTRO (esquecer, ver, reverter): as mais recentes primeiro, só texto
+        ArrayNode mems = d.putArray("lista_memorias");
+        for (Memory.Recollection m : memory.recollections(MAX_MEMORIAS).reversed()) {
+            mems.addObject().put("id", m.id()).put("tipo", m.kind()).put("texto", m.content());
+        }
+
         Memory.Reflection r = memory.currentReflection();
         if (r != null) d.put("reflexao", "#" + r.id() + " · " + r.at().replace('T', ' ').substring(0, 16));
+        ArrayNode refl = d.putArray("reflexoes");
+        var all = memory.reflections();
+        for (int i = all.size() - 1; i >= Math.max(0, all.size() - MAX_REFLEXOES); i--) {
+            Memory.Reflection x = all.get(i);
+            refl.addObject().put("id", x.id()).put("quando", x.at().replace('T', ' ').substring(0, 16))
+                    .put("origem", x.origin()).put("atual", i == all.size() - 1);
+        }
 
         Map<String, Integer> dec = memory.decisionsToday();
         int allowed = dec.getOrDefault("permitido", 0);

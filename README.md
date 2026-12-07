@@ -97,7 +97,7 @@ descrito mais abaixo).
   a saída dos comandos vem num bloco só. Mensagem mandada enquanto ele pensa aparece na hora e entra numa
   fila: é respondida depois, na ordem. Ao abrir, a janela recebe o histórico (o fim da conversa anterior e o
   que já foi dito nesta). Os comandos (`/memoria`, `/esquecer 3`, `/reflexoes`, `/reverter 2`, `/modelo …`,
-  `/limpar`, `/sair`) são digitados no campo, pelo mesmo caminho da conversa.
+  `/limpar`, `/sair`) valem digitados no campo ou no terminal, e também pelos botões do REGISTRO (abaixo).
 - **Pedido de permissão:** com a janela aberta, o cartão vira o painel central do HUD; com ela fechada,
   aparece sobre o ícone. Os dois têm o motivo, o comando ou caminho completo, Permitir e Negar.
 - **O ícone:** um anel escuro de 88×88 no canto inferior direito (o buraco negro do HUD em miniatura, parado):
@@ -122,10 +122,18 @@ Uma janela de painel de controle, 1200×760, mesma classe `ultron`, em dois tema
 `vermelho` (o padrão: vermelho, prata e chumbo sobre preto frio) e `ambar` (fósforo âmbar sobre preto-quente).
 É a janela do `./ultron`. Sem o Java, `testes/hud-demo.py`. Tudo original, nada copiado de outro projeto.
 - **Topo:** ULTRON, estado (REPOUSO, PENSANDO, FALANDO, PEDINDO; PERMITIDO/NEGADO por um instante), CPU e RAM
-  do sistema (de `/proc/stat` e `/proc/meminfo`, só leitura, uma vez por segundo), tempo ligado, relógio e ×.
+  do sistema (de `/proc/stat` e `/proc/meminfo`, só leitura, uma vez por segundo), tempo ligado, relógio, REGISTRO e ×.
+- **REGISTRO** (botão do topo; Esc ou o mesmo botão fecha): um painel sobre a conversa com LIMPAR CONVERSA,
+  TROCAR MODELO e ENCERRAR O ULTRON; as memórias (as 200 mais recentes, cada uma com ESQUECER) e LEMBRAR
+  AGORA; as últimas 8 reflexões (VER, REVERTER) e REFLETIR. Cada botão manda o mesmo texto que você
+  digitaria (`/esquecer 3`, `/reverter 2`, `/limpar`, `/sair`…), pelo mesmo caminho do campo
+  (`{"t":"mensagem"}`): os comandos continuam valendo digitados. Esquecer, reverter, limpar e encerrar pedem um
+  segundo clique em até 3 s (o rótulo vira "APAGAR?", "VOLTAR?"…). Só mouse; com um pedido aberto o registro
+  fecha e o botão apaga. O Java manda as listas no `dados` (`lista_memorias`, `reflexoes`) e reenvia depois de
+  cada comando. Memórias aparecem como texto puro.
 - **Esquerda:** o estado do Ultron em destaque (grande, na cor do papel, com ✓/✕ no fim de um pedido e uma
   linha do que está acontecendo), requisições de hoje (x/50, com barra), voz (clique liga e desliga; forma de
-  onda grande do `voz_envelope`) e o modelo.
+  onda grande do `voz_envelope`) e o modelo (TROCAR preenche `/modelo ` no campo, para completar o id).
 - **Centro:** a conversa em mono, com prefixos discretos (`você ›`, `ultron ›`, `ação ›`, `sistema ›`) e a
   resposta em streaming. Com pedido aberto, a conversa recua e o cartão vira o painel central.
 - **Direita, CONTENÇÃO:** jaulas (comando, aplicativo, áudio), o indicador do pedido (nenhum, aguardando com
@@ -215,7 +223,7 @@ hl.window_rule({
   o Java nunca define essa variável, e sem ela a mensagem `teste` é ignorada.
 - `--filme <pasta>` (ou `ULTRON_MENTE_FILME`) salva quadros a cada 100 ms e monta um GIF por estado. A
   demonstração manda um envelope de voz de mentira enquanto "fala", para a onda de voz mexer.
-- `testes/fugas.sh` também roda `testes/ultron/ui/Conversa.java` (39 verificações): o teto da linha (16 KB,
+- `testes/fugas.sh` também roda `testes/ultron/ui/Conversa.java` (41 verificações): o teto da linha (16 KB,
   1 MB sem cair), só a conexão autenticada conversa, mensagem do chat nunca resolve pedido (nem "sim", nem um
   `resposta` dentro do texto), a fila em ordem, a resposta do terminal que não entra na fila, a queda da
   janela (pedido negado, aviso uma vez só, conversa e pedidos seguem no terminal, histórico preservado) e o

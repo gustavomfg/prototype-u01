@@ -259,6 +259,19 @@ public class Conversa {
             var j = Registro.build(mem, "m", m).path("jaulas");
             check(j.get(0).path("ok").asBoolean() && !j.get(1).path("ok").asBoolean(true) && j.get(2).path("nome").asString().equals("ÁUDIO"),
                     "depois do teste, cada jaula vai com o resultado dela");
+
+            // os botões do REGISTRO: memórias (mais recente primeiro) e reflexões, com a atual marcada
+            mem.remember("gustavo", "primeira");
+            mem.remember("mundo", "segunda");
+            mem.addReflection("g1", "m1", "s1", "teste", 0);
+            mem.addReflection("g2", "m2", "s2", "teste", 0);
+            var reg = Registro.build(mem, "m", null);
+            var lm = reg.path("lista_memorias");
+            check(lm.size() == 2 && lm.get(0).path("texto").asString().equals("segunda") && lm.get(0).path("tipo").asString().equals("mundo")
+                    && lm.get(1).path("id").asLong() > 0, "o registro manda as memórias com id, tipo e texto, a mais recente primeiro");
+            var rf = reg.path("reflexoes");
+            check(rf.size() == 2 && rf.get(0).path("atual").asBoolean() && !rf.get(1).path("atual").asBoolean(true)
+                    && rf.get(0).path("id").asLong() > rf.get(1).path("id").asLong(), "e as reflexões, a atual primeiro e marcada");
         } finally { Files.deleteIfExists(memDb); }
 
         mente.close();

@@ -476,7 +476,7 @@ ShellRoot {
 
     // ---------------------------------------------------------------- só para testes
     // Ligado só com ULTRON_MENTE_TESTE=1 (o Java nunca define): a demonstração digita no campo pelo
-    // mesmo caminho do Enter e salva retratos. Sem a variável, {"t":"teste"} é ignorado.
+    // mesmo caminho do Enter, abre o registro e salva retratos. Sem a variável, {"t":"teste"} é ignorado.
     readonly property string portraits: Quickshell.env("ULTRON_MENTE_RETRATO") ?? ""
     // o campo de texto do HUD e o que se fotografa
     function field() { return hudLoader.item ? hudLoader.item.campo : null; }
@@ -488,6 +488,7 @@ ShellRoot {
         else if (m.acao === "enter") hudLoader.item.enter(m.shift === true);
         else if (m.acao === "janela") root.windowOpen = m.aberta === true;
         else if (m.acao === "rolar") hudLoader.item.rolarInicio();
+        else if (m.acao === "registro") hudLoader.item.registroAberto = m.aberto === true;
         else if (m.acao === "retrato" && root.portraits !== "") {
             const name = String(m.nome ?? "retrato").replace(/[^a-z0-9-]/g, "");
             if (big.visible) root.windowFace().grabToImage(r => r.saveToFile(root.portraits + "/janela-" + name + ".png"));

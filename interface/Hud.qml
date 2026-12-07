@@ -44,6 +44,19 @@ Item {
     signal fechar()
 
     readonly property alias campo: campo
+    property bool registroAberto: false   // o painel REGISTRO sobre a conversa (some com um pedido aberto)
+    onAskingChanged: if (asking) registroAberto = false
+    // um botão manda o mesmo texto que se digitaria no campo, pelo mesmo caminho (enviar → {"t":"mensagem"})
+    function comando(texto, fechar) { if (hud.enviar(texto) && fechar) registroAberto = false; }
+    // preenche o campo para completar (ex.: "/modelo "); nunca com pedido aberto (o campo não ganha foco aí)
+    function preencher(texto) {
+        if (asking) return;
+        registroAberto = false;
+        campo.text = texto;
+        campo.cursorPosition = campo.text.length;
+        campo.forceActiveFocus();
+    }
+    function esc() { if (registroAberto) registroAberto = false; else fechar(); }
     readonly property bool asking: pedido !== null
 
     // ------------------------------------------------------------------ hud.json
@@ -418,6 +431,46 @@ Item {
         Text { text: parent.n; color: parent.tom; font.family: hud.mono; font.pixelSize: 20 }
         Rotulo { text: parent.r; color: hud.c.texto2; font.letterSpacing: 1 }
     }
+    // botão do HUD (registro, modelo): só clique esquerdo do mouse. Com "confirmar", o primeiro clique só
+    // pergunta (o rótulo vira a pergunta) e o segundo, em até 3 s, age. Manda o mesmo texto que se digitaria.
+    component BotaoHud: Rectangle {
+        id: bh
+        property string rotulo
+        property string confirmar: ""
+        property color tom: hud.c.acento
+        property bool perigo: false
+        property bool perguntando: false
+        signal disparado()
+        readonly property color cor: bh.perigo || bh.perguntando ? hud.c.negado : bh.tom
+        implicitWidth: rotuloBh.implicitWidth + 20
+        implicitHeight: 26
+        opacity: enabled ? 1 : 0.35
+        color: bh.perguntando ? hud.al(bh.cor, 0.16) : bma.containsMouse ? hud.al(bh.cor, 0.12) : "transparent"
+        border.width: 1
+        border.color: hud.al(bh.cor, bh.perguntando || bma.containsMouse ? 0.9 : 0.45)
+        Text {
+            id: rotuloBh
+            anchors.centerIn: parent
+            text: bh.perguntando ? bh.confirmar : bh.rotulo
+            textFormat: Text.PlainText
+            color: bh.perguntando ? hud.c.negado : hud.c.texto
+            font.family: hud.mono; font.pixelSize: 13; font.letterSpacing: 1.5
+        }
+        Timer { id: desarmaBh; interval: 3000; onTriggered: bh.perguntando = false }
+        MouseArea {
+            id: bma
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+                if (bh.confirmar !== "" && !bh.perguntando) { bh.perguntando = true; desarmaBh.restart(); return; }
+                bh.perguntando = false;
+                bh.disparado();
+            }
+        }
+    }
+
     // botão do cartão: só clique esquerdo do mouse, só armado; desarmado aparece apagado
     component BotaoPedido: Rectangle {
         id: bp
@@ -506,6 +559,13 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 text: Qt.formatTime(new Date(hud.agoraMs), "HH:mm:ss")
                 color: hud.c.destaque
+            }
+            BotaoHud {
+                anchors.verticalCenter: parent.verticalCenter
+                rotulo: hud.registroAberto ? "▲ REGISTRO" : "▽ REGISTRO"
+                tom: hud.registroAberto ? hud.c.marca : hud.c.acento
+                enabled: !hud.asking
+                onDisparado: hud.registroAberto = !hud.registroAberto
             }
             Rectangle {      // fechar: só volta ao ícone
                 width: 28; height: 28
@@ -609,6 +669,12 @@ Item {
             anchors { top: vozP.bottom; topMargin: hud.gap; bottom: parent.bottom }
             width: parent.width
             titulo: "MODELO"
+            BotaoHud {
+                anchors { left: parent.left; bottom: parent.bottom }
+                rotulo: "TROCAR"
+                enabled: !hud.asking && hud.ligado
+                onDisparado: hud.preencher("/modelo ")
+            }
             Text {
                 width: parent.width
                 text: String(hud.dados.modelo ?? "—").replace(/\//g, "/\u200b")   // quebra depois da barra
@@ -636,7 +702,7 @@ Item {
             id: lista
             anchors.fill: parent
             clip: true
-            opacity: hud.asking ? 0.2 : 1          // com o cartão aberto, a conversa recua
+            opacity: hud.asking || hud.registroAberto ? 0.2 : 1   // com o cartão ou o registro, a conversa recua
             model: hud.chat
             spacing: 10
             boundsBehavior: Flickable.StopAtBounds
@@ -812,6 +878,138 @@ Item {
         }
     }
 
+    // ------------------------------------------------------------------ o registro (botões dos comandos)
+    // Memórias (esquecer), reflexões (ver, reverter, refletir), lembrar agora, limpar a conversa e encerrar.
+    // Cada botão manda o mesmo comando que se digitaria (/esquecer 3, /reverter 2…); os que apagam ou
+    // encerram pedem um segundo clique. Tudo o que vem do banco é texto puro.
+    Painel {
+        id: registro
+        visible: hud.registroAberto && !hud.asking
+        x: hud.centroX + 18
+        width: hud.centroW - 36
+        y: hud.meioY + 18
+        height: hud.meioH - 36
+        z: 4
+        titulo: "REGISTRO"
+        direita: "ESC FECHA"
+        calor: 0.5
+        fundoA: 0.98
+        readonly property var memorias: Array.isArray(hud.dados.lista_memorias) ? hud.dados.lista_memorias : []
+        readonly property var reflexoes: Array.isArray(hud.dados.reflexoes) ? hud.dados.reflexoes : []
+        Flickable {
+            anchors.fill: parent
+            contentHeight: colReg.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            Column {
+                id: colReg
+                width: parent.width
+                spacing: 18
+
+                // a conversa e o Ultron
+                Column {
+                    width: parent.width; spacing: 8
+                    Rotulo { text: "CONVERSA"; color: hud.c.texto2 }
+                    Flow {
+                        width: parent.width; spacing: 10
+                        BotaoHud { rotulo: "LIMPAR CONVERSA"; confirmar: "LIMPAR MESMO?"; onDisparado: hud.comando("/limpar", true) }
+                        BotaoHud { rotulo: "TROCAR MODELO"; onDisparado: hud.preencher("/modelo ") }
+                        BotaoHud { rotulo: "ENCERRAR O ULTRON"; confirmar: "ENCERRAR?"; perigo: true; onDisparado: hud.comando("/sair", true) }
+                    }
+                }
+
+                // memórias
+                Column {
+                    width: parent.width; spacing: 6
+                    Item {
+                        width: parent.width; height: 26
+                        Rotulo {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "MEMÓRIAS · " + (hud.dados.memorias?.total ?? registro.memorias.length)
+                            color: hud.c.texto2
+                        }
+                        BotaoHud { anchors.right: parent.right; rotulo: "LEMBRAR AGORA"; onDisparado: hud.comando("/lembrar", false) }
+                    }
+                    Dado {
+                        visible: registro.memorias.length === 0
+                        text: "nenhuma"
+                        color: hud.c.texto2
+                    }
+                    Repeater {
+                        model: registro.memorias
+                        Item {
+                            required property var modelData
+                            width: colReg.width
+                            height: Math.max(memTexto.implicitHeight, 26) + 4
+                            Text {
+                                id: memTexto
+                                width: parent.width - esquecer.width - 12
+                                text: "#" + modelData.id + " " + String(modelData.tipo ?? "") + " · " + String(modelData.texto ?? "")
+                                textFormat: Text.PlainText
+                                color: hud.c.texto
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                maximumLineCount: 3
+                                elide: Text.ElideRight
+                                font.family: hud.mono; font.pixelSize: 13
+                            }
+                            BotaoHud {
+                                id: esquecer
+                                anchors.right: parent.right
+                                rotulo: "ESQUECER"
+                                confirmar: "APAGAR?"
+                                perigo: true
+                                onDisparado: hud.comando("/esquecer " + Number(modelData.id), false)
+                            }
+                        }
+                    }
+                }
+
+                // reflexões
+                Column {
+                    width: parent.width; spacing: 6
+                    Item {
+                        width: parent.width; height: 26
+                        Rotulo {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "REFLEXÕES · " + (hud.dados.reflexao ?? "nenhuma ainda")
+                            color: hud.c.texto2
+                        }
+                        BotaoHud { anchors.right: parent.right; rotulo: "REFLETIR"; onDisparado: hud.comando("/refletir", true) }
+                    }
+                    Repeater {
+                        model: registro.reflexoes
+                        Item {
+                            required property var modelData
+                            width: colReg.width; height: 30
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width - botoesRef.width - 12
+                                text: "#" + modelData.id + " " + String(modelData.quando ?? "") + " " + String(modelData.origem ?? "")
+                                      + (modelData.atual ? " ← atual" : "")
+                                textFormat: Text.PlainText
+                                color: modelData.atual ? hud.c.texto : hud.c.texto2
+                                elide: Text.ElideRight
+                                font.family: hud.mono; font.pixelSize: 13
+                            }
+                            Row {
+                                id: botoesRef
+                                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                spacing: 8
+                                BotaoHud { rotulo: "VER"; onDisparado: hud.comando("/reflexoes " + Number(modelData.id), true) }
+                                BotaoHud {
+                                    rotulo: "REVERTER"
+                                    confirmar: "VOLTAR?"
+                                    enabled: !modelData.atual
+                                    onDisparado: hud.comando("/reverter " + Number(modelData.id), false)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ o cartão de permissão
     Painel {
         id: cartao
@@ -980,7 +1178,7 @@ Item {
                     color: hud.al(hud.c.acento, 0.85)
                 }
                 Keys.onPressed: event => {
-                    if (event.key === Qt.Key_Escape) { hud.fechar(); event.accepted = true; }
+                    if (event.key === Qt.Key_Escape) { hud.esc(); event.accepted = true; }
                     else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                         hud.enter((event.modifiers & Qt.ShiftModifier) !== 0);
                         event.accepted = true;
@@ -1104,5 +1302,5 @@ Item {
         }
     }
 
-    Keys.onEscapePressed: event => { hud.fechar(); event.accepted = true; }
+    Keys.onEscapePressed: event => { hud.esc(); event.accepted = true; }
 }

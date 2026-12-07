@@ -196,6 +196,7 @@ public final class Main {
                     } finally {
                         if (!said.isEmpty()) mente.chat("sistema", said.toString().stripTrailing());
                         said = null;
+                        showData(); // memórias, reflexões e modelo podem ter mudado (os botões do REGISTRO)
                     }
                     continue;
                 }

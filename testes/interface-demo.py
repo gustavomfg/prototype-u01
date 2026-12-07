@@ -408,6 +408,8 @@ try:
         test("digitar", texto="")
         command("/reflexoes")
         time.sleep(0.4)
+        test("registro", aberto=True); time.sleep(1.0); shot("registro")
+        test("registro", aberto=False); time.sleep(0.5)
 
         # --- fechar: o foco volta para onde estava; o ícone fica no canto
         test("janela", aberta=False); time.sleep(1.0)
