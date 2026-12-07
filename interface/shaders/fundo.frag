@@ -16,6 +16,7 @@ layout(std140, binding = 0) uniform buf {
     float estrelas;   // quantidade de estrelas
     vec4 cor;         // cor da fumaça (âmbar ou cinza)
     vec4 base;        // cor do fundo
+    vec4 estrela;     // cor das estrelas
 };
 
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -67,6 +68,6 @@ void main() {
     // um brilho quente bem largo em volta (a luz que escapa)
     float aura = 0.10 * exp(-pow(max(r - 1.0, 0.0) / 2.2, 2.0)) * fora;
 
-    vec3 c = base.rgb + cor.rgb * (smoke * 0.42 + aura) * brilho + vec3(1.0, 0.93, 0.80) * star;
+    vec3 c = base.rgb + cor.rgb * (smoke * 0.42 + aura) * brilho + estrela.rgb * star;
     fragColor = vec4(c, 1.0) * qt_Opacity;
 }

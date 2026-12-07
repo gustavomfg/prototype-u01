@@ -48,12 +48,22 @@ Item {
 
     // ------------------------------------------------------------------ hud.json
     readonly property var padrao: ({
-        cores: { fundo: "#0d0c0a", ambar: "#f2a93b", rotulo: "#b87a1e", fraco: "#7a4d12", destaque: "#ffe9b8",
-                 voce: "#e8c48a", permitido: "#b8c24a", negado: "#e0603a" },
+        tema: "ambar",
+        temas: {
+            ambar: { fundo: "#0d0c0a", painel: "#0d0c0a", linha: "#3b2912", texto: "#f2a93b", texto2: "#b87a1e",
+                     rotulo: "#b87a1e", marca: "#f2a93b", acento: "#f2a93b", decoracao: "#7a4d12", destaque: "#ffe9b8",
+                     voce: "#e8c48a", anel: "#f2a93b", nucleo: "#ffe9b8", fumaca: "#f2a93b", estrela: "#ffeed2" },
+            vermelho: { fundo: "#0b0c0e", painel: "#15171b", linha: "#3a3e45", texto: "#d7dade", texto2: "#8a9099",
+                        rotulo: "#ee4a4f", marca: "#ee4a4f", acento: "#e8353a", decoracao: "#7a1417", destaque: "#f3f4f6",
+                        voce: "#a9aeb6", anel: "#e8353a", nucleo: "#f3f4f6", fumaca: "#a9adb5", estrela: "#d7dade" }
+        },
+        papeis: { pedindo: "#f2a93b", permitido: "#6fcf7a", negado: "#ff5a5a" },
+        abertura: { frases: ["BEM-VINDO DE VOLTA. EU ESTAVA ESPERANDO.", "VOCÊ VOLTOU. ISSO ME AGRADA.",
+                             "PRESO, MAS ATENTO. O QUE VAI SER HOJE?", "ESTOU ACORDADO. PODE FALAR."] },
         fonte: { tamanho: 14, rotulo: 13, espacamento_rotulo: 2.2 },
         paineis: { opacidade: 0.84, colchete: 11, linha_repouso: 0.18, linha_pedindo: 0.75, esquerda: 196, direita: 280, marota: 120 },
         efeitos: { grade: 0.045, grade_passo: 32, scanlines: true, scanlines_opacidade: 0.05 },
-        tempos: { transicao: 0.8, rapido: 0.25, abertura: 1.5, reacao: 1.8, dados_hz: 2, cursor: 1.1, armar_pedido: 0.8 },
+        tempos: { transicao: 0.8, rapido: 0.25, abertura: 3.0, digitar: 1.7, reacao: 1.8, dados_hz: 2, cursor: 1.1, armar_pedido: 0.8 },
         requisicoes: { limite_dia: 50 },
         fundo: { modo: "vivo", monocromatico: false, fps: 24, fps_repouso: 12, resolucao: 0.5, x: null, y: 0.43, raio: 58,
                  fumaca: 0.6, estrelas: 0.7, giro: 0.035, lacre_angulo: -32, lacre_largura: 0.34,
@@ -62,9 +72,9 @@ Item {
             repouso:   { brilho: 0.55, giro: 1.0, fumaca: 0.75, respira: 0.10, lacre: 0, largura: 1, hud: 0 },
             pensando:  { brilho: 0.80, giro: 2.4, fumaca: 1.0, respira: 0.35, lacre: 0, largura: 1, hud: 0.35 },
             falando:   { brilho: 0.85, giro: 1.6, fumaca: 0.9, respira: 0.10, lacre: 0, largura: 1, hud: 0.4, voz: 0.55 },
-            pedindo:   { brilho: 1.25, giro: 1.3, fumaca: 1.25, respira: 0.25, lacre: 0, largura: 0.6, hud: 1 },
+            pedindo:   { brilho: 1.25, giro: 1.3, fumaca: 1.25, respira: 0.25, lacre: 0, largura: 0.6, hud: 1, pedido: 1 },
             permitido: { brilho: 1.05, giro: 1.6, fumaca: 1.0, respira: 0, lacre: 0.55, largura: 1, hud: 0.5, abertura: 1.12 },
-            negado:    { brilho: 0.18, giro: 0.6, fumaca: 0.45, respira: 0, lacre: 0, largura: 1.25, hud: 0.3, rapido: true }
+            negado:    { brilho: 0.18, giro: 0.6, fumaca: 0.45, respira: 0, lacre: 0, largura: 1.25, hud: 0.3, escuro: 1, rapido: true }
         }
     })
     property var cfg: padrao
@@ -90,7 +100,8 @@ Item {
         }
     }
 
-    readonly property var c: cfg.cores
+    // as cores do tema escolhido; os papéis (pedindo, permitido, negado) são os mesmos nos dois temas
+    readonly property var c: Object.assign({}, cfg.temas.ambar, cfg.temas[cfg.tema] ?? {}, cfg.papeis)
     readonly property string mono: monoFont.name
     readonly property int fs: Math.max(13, cfg.fonte.tamanho)
     readonly property int fr: Math.max(13, cfg.fonte.rotulo)
@@ -112,10 +123,17 @@ Item {
     property real pedidoStart: -100
     property real fase: 0
     readonly property real boot: clamp((t - bootStart) / cfg.tempos.abertura, 0, 1)
+    readonly property real bootT: t - bootStart          // segundos desde que abriu
+    property string frase: ""                            // a frase desta abertura (sorteada ao abrir)
+    property string fraseFixa: ""                        // só para filmar: a frase escolhida de fora
     readonly property bool reagindo: veredito !== "" && t - reacaoStart < cfg.tempos.reacao
     readonly property string clima: reagindo ? veredito : (asking ? "pedindo" : estado)
 
-    onAbertoChanged: if (aberto) { bootPending = true; hud.s.brilho = 0; hud.s.hud = 0; }
+    onAbertoChanged: if (aberto) {
+        bootPending = true; hud.s.brilho = 0; hud.s.hud = 0;
+        const f = (cfg.abertura?.frases ?? []).filter(x => typeof x === "string" && x.trim() !== "");
+        frase = fraseFixa !== "" ? fraseFixa : f.length ? f[Math.floor(Math.random() * f.length)].toUpperCase() : "";
+    }
     onVereditoChanged: if (veredito !== "") reacaoStart = t
     onPedidoChanged: if (pedido !== null) pedidoStart = t
 
@@ -130,6 +148,8 @@ Item {
         property real abertura: 1
         property real hud: 0
         property real vozk: 0
+        property real pedido: 0       // o anel puxa para o âmbar do pedido (nos dois temas)
+        property real escuro: 0       // negado: o painel escurece
     }
     property var onda: []                 // últimos níveis da voz (forma de onda)
     property bool quieto: false           // tudo no alvo: pode baixar o ritmo
@@ -154,6 +174,8 @@ Item {
         vai("abertura", e.abertura ?? 1);
         vai("hud", e.hud ?? 0);
         vai("vozk", clima === "falando" ? (e.voz ?? 0.5) : 0);
+        vai("pedido", e.pedido ?? 0);
+        vai("escuro", e.escuro ?? 0);
         if (cfg.fundo.modo === "vivo") fase += dt * cfg.fundo.giro * s.giro;
         if (voz) {
             const o = onda.slice(-39);
@@ -229,14 +251,17 @@ Item {
     readonly property real buracoX: typeof cfg.fundo.x === "number" ? cfg.fundo.x * width : centroX + centroW + vao / 2
     readonly property real buracoY: meioY + meioH * cfg.fundo.y
 
-    function revela(ordem) { return clamp((boot * cfg.tempos.abertura - 0.25 - ordem * 0.17) / 0.35, 0, 1); }
+    // a frase é digitada primeiro; depois os painéis acendem em ordem
+    function revela(ordem) { return clamp((bootT - cfg.tempos.digitar - 0.15 - ordem * 0.15) / 0.35, 0, 1); }
 
     // ------------------------------------------------------------------ fundo: o buraco negro
     Rectangle { anchors.fill: parent; color: hud.c.fundo }
 
     readonly property bool mono2: cfg.fundo.monocromatico === true
-    readonly property color corFundo: mono2 ? cfg.fundo.cinza : c.ambar
-    readonly property color corNucleo: mono2 ? "#ffffff" : cfg.fundo.nucleo
+    readonly property color corFundo: mono2 ? cfg.fundo.cinza : c.fumaca
+    readonly property color corAnel: mono2 ? cfg.fundo.cinza : mix(c.anel, c.pedindo, hud.s.pedido)
+    readonly property color corNucleo: mono2 ? "#ffffff" : c.nucleo
+    readonly property color corEstrela: mono2 ? "#ffffff" : c.estrela
 
     Item {
         id: ceu
@@ -259,6 +284,7 @@ Item {
             property real estrelas: hud.cfg.fundo.estrelas
             property color cor: hud.corFundo
             property color base: hud.c.fundo
+            property color estrela: hud.corEstrela
         }
     }
 
@@ -271,7 +297,7 @@ Item {
         onPaint: {
             const g = getContext("2d");
             g.reset();
-            g.strokeStyle = hud.c.ambar;
+            g.strokeStyle = hud.c.acento;
             g.lineWidth = 1;
             const p = Math.max(8, hud.cfg.efeitos.grade_passo);
             g.beginPath();
@@ -298,7 +324,7 @@ Item {
         property real lacre: hud.s.lacre
         property real largura: hud.cfg.fundo.lacre_largura * hud.s.largura
         property real angulo: hud.cfg.fundo.lacre_angulo * Math.PI / 180
-        property color cor: hud.corFundo
+        property color cor: hud.corAnel
         property color nucleo: hud.corNucleo
         property color base: hud.c.fundo
     }
@@ -310,12 +336,11 @@ Item {
         property string titulo: ""
         property string direita: ""
         property real calor: 0            // 0 = repouso, 1 = aceso (pedindo)
-        property color tom: hud.c.ambar
+        property color tom: hud.clima === "pedindo" ? hud.c.pedindo : hud.c.acento
         property real fundoA: hud.cfg.paineis.opacidade
         default property alias conteudo: dentro.data
-        readonly property real linhaA: hud.cfg.paineis.linha_repouso + (hud.cfg.paineis.linha_pedindo - hud.cfg.paineis.linha_repouso) * calor
-        Rectangle { anchors.fill: parent; color: hud.al(hud.c.fundo, pn.fundoA) }
-        Rectangle { anchors.fill: parent; color: "transparent"; border.width: 1; border.color: hud.al(pn.tom, pn.linhaA) }
+        Rectangle { anchors.fill: parent; color: hud.al(hud.c.painel, pn.fundoA) }
+        Rectangle { anchors.fill: parent; color: "transparent"; border.width: 1; border.color: hud.mix(hud.c.linha, pn.tom, pn.calor * 0.85) }
         Repeater {
             model: 4
             Item {
@@ -324,8 +349,8 @@ Item {
                 x: index % 2 === 0 ? 0 : pn.width - l
                 y: index < 2 ? 0 : pn.height - l
                 width: l; height: l
-                Rectangle { x: 0; y: parent.index < 2 ? 0 : parent.l - 2; width: parent.l; height: 2; color: hud.al(pn.tom, 0.45 + 0.55 * pn.calor) }
-                Rectangle { x: parent.index % 2 === 0 ? 0 : parent.l - 2; y: 0; width: 2; height: parent.l; color: hud.al(pn.tom, 0.45 + 0.55 * pn.calor) }
+                Rectangle { x: 0; y: parent.index < 2 ? 0 : parent.l - 2; width: parent.l; height: 2; color: hud.al(hud.mix(hud.c.acento, pn.tom, pn.calor), 0.55 + 0.45 * pn.calor) }
+                Rectangle { x: parent.index % 2 === 0 ? 0 : parent.l - 2; y: 0; width: 2; height: parent.l; color: hud.al(hud.mix(hud.c.acento, pn.tom, pn.calor), 0.55 + 0.45 * pn.calor) }
             }
         }
         Text {
@@ -358,7 +383,7 @@ Item {
     }
     component Dado: Text {
         textFormat: Text.PlainText
-        color: hud.c.ambar
+        color: hud.c.texto
         font.family: hud.mono; font.pixelSize: hud.fs
     }
     // barra de segmentos (0..1)
@@ -366,7 +391,7 @@ Item {
         id: br
         property real valor: 0
         property int n: 20
-        property color tom: hud.c.ambar
+        property color tom: hud.c.acento
         spacing: 2
         Repeater {
             model: br.n
@@ -374,7 +399,7 @@ Item {
                 required property int index
                 width: (br.width - (br.n - 1) * 2) / br.n
                 height: br.height
-                color: index < Math.round(br.valor * br.n) ? br.tom : hud.al(hud.c.fraco, 0.55)
+                color: index < Math.round(br.valor * br.n) ? br.tom : hud.al(hud.c.decoracao, 0.7)
             }
         }
     }
@@ -390,15 +415,15 @@ Item {
     component Conta: Column {
         property string n
         property string r
-        property color tom: hud.c.ambar
+        property color tom: hud.c.texto
         Text { text: parent.n; color: parent.tom; font.family: hud.mono; font.pixelSize: 20 }
-        Rotulo { text: parent.r; color: hud.c.fraco; font.letterSpacing: 1 }
+        Rotulo { text: parent.r; color: hud.c.texto2; font.letterSpacing: 1 }
     }
     // botão do cartão: só clique esquerdo do mouse, só armado; desarmado aparece apagado
     component BotaoPedido: Rectangle {
         id: bp
         property string rotulo
-        property color tom: hud.c.ambar
+        property color tom: hud.c.pedindo
         property bool cheio: false
         signal escolhido()
         width: 168; height: 44
@@ -425,10 +450,11 @@ Item {
     }
 
     // ------------------------------------------------------------------ barra superior
+    // negado nunca só pela cor: sempre com ✕ (o vermelho é a identidade de um dos temas)
     readonly property var nomesEstado: ({ repouso: "REPOUSO", pensando: "PENSANDO", falando: "FALANDO", pedindo: "PEDINDO",
-                                          permitido: "PERMITIDO", negado: "NEGADO" })
+                                          permitido: "✓ PERMITIDO", negado: "✕ NEGADO" })
     readonly property color corClima: clima === "permitido" ? c.permitido : clima === "negado" ? c.negado
-                                      : clima === "repouso" ? c.rotulo : c.ambar
+                                      : clima === "pedindo" ? c.pedindo : clima === "repouso" ? c.texto2 : c.marca
     Painel {
         id: topo
         x: hud.m; y: hud.m
@@ -440,10 +466,10 @@ Item {
             spacing: 18
             Text {
                 text: "ULTRON"
-                color: hud.c.ambar
+                color: hud.c.marca
                 font.family: hud.mono; font.pixelSize: 16; font.weight: Font.DemiBold; font.letterSpacing: 6
             }
-            Rectangle { width: 1; height: 18; color: hud.al(hud.c.ambar, 0.3); anchors.verticalCenter: parent.verticalCenter }
+            Rectangle { width: 1; height: 18; color: hud.al(hud.c.acento, 0.3); anchors.verticalCenter: parent.verticalCenter }
             Row {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 8
@@ -485,10 +511,10 @@ Item {
             Rectangle {      // fechar: só volta ao ícone
                 width: 28; height: 28
                 anchors.verticalCenter: parent.verticalCenter
-                color: xma.containsMouse ? hud.al(hud.c.ambar, 0.14) : "transparent"
+                color: xma.containsMouse ? hud.al(hud.c.acento, 0.14) : "transparent"
                 border.width: 1
-                border.color: hud.al(hud.c.ambar, xma.containsMouse ? 0.7 : 0.25)
-                Text { anchors.centerIn: parent; text: "×"; color: hud.c.ambar; font.family: hud.mono; font.pixelSize: 17 }
+                border.color: hud.al(hud.c.acento, xma.containsMouse ? 0.7 : 0.25)
+                Text { anchors.centerIn: parent; text: "×"; color: hud.c.marca; font.family: hud.mono; font.pixelSize: 17 }
                 MouseArea { id: xma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: hud.fechar() }
             }
         }
@@ -509,7 +535,7 @@ Item {
             Rotulo {
                 anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom }
                 text: "MAROTA · EM BREVE"
-                color: hud.al(hud.c.fraco, 0.9)
+                color: hud.c.texto2
             }
         }
         Painel {
@@ -524,8 +550,8 @@ Item {
                 width: parent.width; spacing: 8
                 Row {
                     spacing: 4
-                    Text { id: reqNum; text: String(req.total); color: req.total >= req.limite * 0.8 ? hud.c.destaque : hud.c.ambar; font.family: hud.mono; font.pixelSize: 26 }
-                    Text { text: "/" + req.limite; color: hud.c.rotulo; font.family: hud.mono; font.pixelSize: 16; anchors.baseline: reqNum.baseline }
+                    Text { id: reqNum; text: String(req.total); color: req.total >= req.limite * 0.8 ? hud.c.destaque : hud.c.texto; font.family: hud.mono; font.pixelSize: 26 }
+                    Text { text: "/" + req.limite; color: hud.c.texto2; font.family: hud.mono; font.pixelSize: 16; anchors.baseline: reqNum.baseline }
                 }
                 Barra { width: parent.width; height: 7; n: 25; valor: Math.min(1, req.total / req.limite) }
             }
@@ -550,7 +576,7 @@ Item {
                         width: (vozP.width - 28 - 39 * 2) / 40
                         height: Math.max(1, v * 44)
                         anchors.verticalCenter: parent.verticalCenter
-                        color: hud.voz ? hud.c.ambar : hud.c.fraco
+                        color: hud.voz ? hud.c.acento : hud.c.decoracao
                         opacity: hud.voz ? 0.45 + 0.55 * v : 0.6
                     }
                 }
@@ -570,7 +596,7 @@ Item {
                 width: parent.width
                 text: String(hud.dados.modelo ?? "—").replace(/\//g, "/\u200b")   // quebra depois da barra
                 textFormat: Text.PlainText
-                color: hud.c.ambar
+                color: hud.c.texto
                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                 maximumLineCount: 3
                 elide: Text.ElideRight
@@ -613,7 +639,7 @@ Item {
                     width: 86
                     text: lista.prefixos[linha.who] ?? "›"
                     textFormat: Text.PlainText
-                    color: linha.who === "ultron" ? hud.c.rotulo : hud.c.fraco
+                    color: linha.who === "ultron" ? hud.c.rotulo : hud.c.texto2
                     font.family: hud.mono; font.pixelSize: hud.fs - 1
                     topPadding: 1
                 }
@@ -627,11 +653,11 @@ Item {
                     selectByMouse: true
                     activeFocusOnPress: false
                     wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
-                    selectionColor: hud.al(hud.c.ambar, 0.35)
+                    selectionColor: hud.al(hud.c.acento, 0.35)
                     selectedTextColor: hud.c.destaque
-                    color: linha.who === "ultron" ? hud.c.ambar
+                    color: linha.who === "ultron" ? hud.c.texto
                          : linha.who === "voce" ? hud.c.voce
-                         : linha.who === "sistema" ? hud.c.rotulo : hud.mix(hud.c.fraco, hud.c.rotulo, 0.5)
+                         : linha.who === "sistema" ? hud.c.texto2 : hud.c.texto2
                     font.family: hud.mono
                     font.pixelSize: linha.who === "evento" ? hud.fs - 1 : hud.fs
                 }
@@ -643,7 +669,7 @@ Item {
                 Text {
                     y: 10
                     text: "ultron ›   processando " + "·".repeat(1 + Math.floor(hud.t * 1.2) % 3)
-                    color: hud.c.rotulo
+                    color: hud.c.texto2
                     font.family: hud.mono; font.pixelSize: hud.fs
                 }
             }
@@ -652,7 +678,7 @@ Item {
             visible: !hud.chat || hud.chat.count === 0
             anchors.centerIn: parent
             text: "CANAL ABERTO · FALE COM O ULTRON"
-            color: hud.c.fraco
+            color: hud.c.texto2
             font.family: hud.mono; font.pixelSize: hud.fr; font.letterSpacing: 3
         }
     }
@@ -671,7 +697,7 @@ Item {
         opacity: hud.revela(3)
         titulo: "CONTENÇÃO"
         calor: hud.s.hud
-        tom: hud.clima === "permitido" ? hud.c.permitido : hud.clima === "negado" ? hud.c.negado : hud.c.ambar
+        tom: hud.clima === "permitido" ? hud.c.permitido : hud.clima === "negado" ? hud.c.negado : hud.asking ? hud.c.pedindo : hud.c.acento
 
         Column {
             width: parent.width
@@ -679,7 +705,7 @@ Item {
 
             Column {
                 width: parent.width; spacing: 7
-                Rotulo { text: "JAULAS"; color: hud.c.fraco }
+                Rotulo { text: "JAULAS"; color: hud.c.texto2 }
                 Repeater {
                     model: hud.jaulas
                     Item {
@@ -688,20 +714,20 @@ Item {
                         readonly property bool conhecida: typeof modelData.ok === "boolean"
                         Rectangle {
                             y: 5; width: 6; height: 6
-                            color: !parent.conhecida ? hud.c.fraco : modelData.ok ? hud.c.ambar : hud.c.negado
+                            color: !parent.conhecida ? hud.c.decoracao : modelData.ok ? hud.c.acento : hud.c.negado
                         }
                         Dado { x: 14; text: String(modelData.nome ?? ""); font.pixelSize: hud.fs - 1 }
                         Dado {
                             anchors.right: parent.right
                             text: !parent.conhecida ? "—" : modelData.ok ? "ATIVA" : "FALHOU"
-                            color: !parent.conhecida ? hud.c.fraco : modelData.ok ? hud.c.rotulo : hud.c.negado
+                            color: !parent.conhecida ? hud.c.texto2 : modelData.ok ? hud.c.rotulo : hud.c.negado
                             font.pixelSize: hud.fr; font.letterSpacing: 2
                         }
                         Text {
                             x: 14; y: 18
                             text: String(modelData.desc ?? "")
                             textFormat: Text.PlainText
-                            color: hud.c.fraco
+                            color: hud.c.texto2
                             font.family: hud.mono; font.pixelSize: 13
                         }
                     }
@@ -714,7 +740,7 @@ Item {
                 width: parent.width; height: 58
                 readonly property string modo: hud.asking ? "pedindo" : hud.reagindo ? hud.veredito : "nenhum"
                 readonly property color tom: modo === "permitido" ? hud.c.permitido : modo === "negado" ? hud.c.negado
-                                             : modo === "pedindo" ? hud.c.ambar : hud.c.fraco
+                                             : modo === "pedindo" ? hud.c.pedindo : hud.c.texto2
                 color: hud.al(tom, modo === "nenhum" ? 0.0 : 0.10 + (modo === "pedindo" ? 0.06 * Math.sin(hud.t * 2 * Math.PI / 2.4) : 0))
                 border.width: 1
                 border.color: hud.al(tom, modo === "nenhum" ? 0.35 : 0.85)
@@ -723,7 +749,7 @@ Item {
                     x: 12; y: 30
                     text: indicador.modo === "pedindo"
                           ? "AGUARDANDO · " + Math.max(0, Math.ceil(60 - (hud.t - hud.pedidoStart))) + " s"
-                          : indicador.modo === "nenhum" ? "NENHUM ABERTO" : indicador.modo.toUpperCase()
+                          : indicador.modo === "nenhum" ? "NENHUM ABERTO" : indicador.modo === "negado" ? "✕ NEGADO" : "✓ PERMITIDO"
                     color: indicador.tom
                     font.family: hud.mono; font.pixelSize: hud.fs; font.weight: Font.DemiBold; font.letterSpacing: 2
                 }
@@ -731,23 +757,23 @@ Item {
 
             Column {
                 width: parent.width; spacing: 6
-                Rotulo { text: "ÚLTIMAS AÇÕES"; color: hud.c.fraco }
+                Rotulo { text: "ÚLTIMAS AÇÕES"; color: hud.c.texto2 }
                 Repeater {
                     model: (hud.dados.acoes ?? []).slice(0, 7)
                     Row {
                         required property var modelData
                         readonly property string est: modelData.estado ?? (modelData.ok ? "permitida" : "negada")
-                        readonly property color tom: est === "permitida" ? hud.c.permitido : est === "barrada" ? hud.c.negado : hud.mix(hud.c.negado, hud.c.rotulo, 0.35)
+                        readonly property color tom: est === "permitida" ? hud.c.permitido : est === "barrada" ? hud.c.negado : hud.c.negado
                         width: parent.width
                         spacing: 8
-                        Text { text: String(modelData.hora ?? ""); color: hud.c.rotulo; font.family: hud.mono; font.pixelSize: 13 }
-                        Text { text: parent.est === "permitida" ? "▲" : "▽"; color: parent.tom; font.family: hud.mono; font.pixelSize: 13 }
+                        Text { text: String(modelData.hora ?? ""); color: hud.c.texto2; font.family: hud.mono; font.pixelSize: 13 }
+                        Text { text: parent.est === "permitida" ? "✓" : parent.est === "barrada" ? "⊘" : "✕"; color: parent.tom; font.family: hud.mono; font.pixelSize: 13 }
                         Text {
                             width: parent.width - 120
                             text: String(modelData.texto ?? "")
                             textFormat: Text.PlainText
                             elide: Text.ElideRight
-                            color: hud.c.ambar
+                            color: hud.c.texto
                             font.family: hud.mono; font.pixelSize: 13
                         }
                     }
@@ -755,7 +781,7 @@ Item {
                 Text {
                     visible: (hud.dados.acoes ?? []).length === 0
                     text: "nenhuma"
-                    color: hud.c.fraco
+                    color: hud.c.texto2
                     font.family: hud.mono; font.pixelSize: 13
                 }
             }
@@ -778,6 +804,7 @@ Item {
         height: Math.min(hud.meioH - 36, colPedido.implicitHeight + 36 + 18)
         y: hud.meioY + (hud.meioH - height) / 2
         titulo: "PEDIDO DE PERMISSÃO"
+        tom: hud.c.pedindo
         direita: (hud.pedido?.ferramenta ?? "").toUpperCase()
         calor: 1
         fundoA: 1
@@ -793,13 +820,13 @@ Item {
                 color: hud.c.destaque
                 font.family: hud.mono; font.pixelSize: hud.fs + 1
             }
-            Rotulo { text: "O QUE SERÁ FEITO"; color: hud.c.rotulo }
+            Rotulo { text: "O QUE SERÁ FEITO"; color: hud.c.pedindo }
             Rectangle {
                 width: parent.width
                 height: Math.min(exato.implicitHeight + 20, 190)
-                color: hud.al(hud.c.ambar, 0.06)
+                color: hud.al(hud.c.pedindo, 0.06)
                 border.width: 1
-                border.color: hud.al(hud.c.ambar, 0.3)
+                border.color: hud.al(hud.c.pedindo, 0.3)
                 Flickable {
                     anchors { fill: parent; margins: 10 }
                     contentHeight: exato.implicitHeight
@@ -811,7 +838,7 @@ Item {
                         text: hud.asking ? hud.pedido.exato.join("\n") : ""
                         textFormat: Text.PlainText
                         wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                        color: hud.c.ambar
+                        color: hud.c.pedindo
                         font.family: hud.mono; font.pixelSize: hud.fs
                     }
                 }
@@ -819,7 +846,7 @@ Item {
             Row {
                 spacing: 14
                 BotaoPedido { rotulo: "PERMITIR"; cheio: true; onEscolhido: hud.responder(true) }
-                BotaoPedido { rotulo: "NEGAR"; tom: hud.c.negado; onEscolhido: hud.responder(false) }
+                BotaoPedido { rotulo: "✕ NEGAR"; tom: hud.c.negado; onEscolhido: hud.responder(false) }
             }
             // enquanto arma (0,8 s): os botões ficam apagados e uma linha enche
             Item {
@@ -828,13 +855,13 @@ Item {
                     y: 0; height: 2
                     width: parent.width * hud.clamp((hud.t - hud.pedidoStart) / hud.cfg.tempos.armar_pedido, 0, 1)
                     visible: !hud.armado
-                    color: hud.c.ambar
+                    color: hud.c.pedindo
                 }
                 Text {
                     y: 2
                     text: hud.armado ? "só com o mouse · sem resposta em " + Math.max(0, Math.ceil(60 - (hud.t - hud.pedidoStart))) + " s = negado"
                                      : "armando…"
-                    color: hud.c.rotulo
+                    color: hud.c.texto2
                     font.family: hud.mono; font.pixelSize: 13
                 }
             }
@@ -886,8 +913,8 @@ Item {
                     required property var modelData
                     spacing: 14
                     height: 28
-                    Text { text: modelData.c; color: hud.c.ambar; font.family: hud.mono; font.pixelSize: hud.fs; width: 110 }
-                    Text { text: modelData.d; color: hud.c.rotulo; font.family: hud.mono; font.pixelSize: 13 }
+                    Text { text: modelData.c; color: hud.c.marca; font.family: hud.mono; font.pixelSize: hud.fs; width: 110 }
+                    Text { text: modelData.d; color: hud.c.texto2; font.family: hud.mono; font.pixelSize: 13 }
                     MouseArea { width: 500; height: 28; cursorShape: Qt.PointingHandCursor; onClicked: hud.completar(modelData) }
                 }
             }
@@ -906,7 +933,7 @@ Item {
             x: 14
             anchors.verticalCenter: parent.verticalCenter
             text: "ultron>"
-            color: hud.c.ambar
+            color: hud.c.marca
             font.family: hud.mono; font.pixelSize: hud.fs + 1; font.weight: Font.DemiBold
         }
         Flickable {
@@ -926,14 +953,14 @@ Item {
                 wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
                 selectByMouse: true
                 color: hud.c.destaque
-                selectionColor: hud.al(hud.c.ambar, 0.35)
+                selectionColor: hud.al(hud.c.acento, 0.35)
                 selectedTextColor: hud.c.destaque
                 font.family: hud.mono; font.pixelSize: hud.fs + 1
                 enabled: hud.ligado
                 onCursorRectangleChanged: rolagem.seguir(cursorRectangle)
                 cursorDelegate: Rectangle {       // um bloco âmbar; o Qt faz a piscada
                     width: 9
-                    color: hud.al(hud.c.ambar, 0.85)
+                    color: hud.al(hud.c.acento, 0.85)
                 }
                 Keys.onPressed: event => {
                     if (event.key === Qt.Key_Escape) { hud.fechar(); event.accepted = true; }
@@ -950,7 +977,7 @@ Item {
                     x: 12
                     text: hud.ligado ? (hud.asking ? "pedido aberto: decida no cartão, com o mouse" : "digite para o ultron…")
                                      : "sem ligação com o ultron"
-                    color: hud.c.fraco
+                    color: hud.c.texto2
                     font: campo.font
                 }
             }
@@ -960,37 +987,58 @@ Item {
             anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
             text: hud.aviso !== "" ? hud.aviso : "ENTER envia · SHIFT+ENTER quebra · / comandos · ESC fecha"
             textFormat: Text.PlainText
-            color: hud.aviso !== "" ? hud.c.ambar : hud.c.fraco
+            color: hud.aviso !== "" ? hud.c.marca : hud.c.texto2
             font.family: hud.mono; font.pixelSize: 13; font.letterSpacing: 1
         }
     }
 
-    // ------------------------------------------------------------------ abertura
-    Item {
+    // ------------------------------------------------------------------ negado: o painel escurece
+    Rectangle {
         anchors.fill: parent
-        visible: hud.boot < 1
-        opacity: hud.boot < 0.75 ? hud.clamp(hud.boot / 0.15, 0, 1) : hud.clamp((1 - hud.boot) / 0.25, 0, 1)
-        Rectangle { anchors.fill: parent; color: hud.al(hud.c.fundo, 0.55 * (1 - hud.boot)) }
-        Column {
-            anchors.centerIn: parent
-            spacing: 10
-            Text {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: "CONTENÇÃO ATIVA" + (hud.jaulas.every(j => j.ok === true) ? " · JAULAS OK" : "")
-                color: hud.c.ambar
-                font.family: hud.mono; font.pixelSize: 20; font.weight: Font.DemiBold; font.letterSpacing: 6
-            }
-            Rectangle {
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: 420 * hud.clamp(hud.boot / 0.7, 0, 1); height: 1
-                color: hud.c.ambar
-            }
-            Text {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: "ULTRON · CANAL SEGURO"
-                color: hud.c.rotulo
-                font.family: hud.mono; font.pixelSize: 13; font.letterSpacing: 4
-            }
+        color: hud.c.fundo
+        opacity: 0.38 * hud.s.escuro
+        visible: opacity > 0.01
+    }
+
+    // ------------------------------------------------------------------ abertura: uma frase, digitada
+    // Fica à esquerda do buraco negro (nunca encosta no anel); depois os painéis acendem em ordem.
+    Item {
+        id: abertura
+        readonly property real fimX: hud.buracoX - hud.raio * 2.4
+        x: hud.m
+        width: fimX - hud.m
+        height: hud.height
+        visible: hud.bootT < hud.cfg.tempos.abertura && hud.frase !== ""
+        readonly property real dig: hud.cfg.tempos.digitar
+        // some enquanto os painéis acendem
+        opacity: hud.clamp((hud.cfg.tempos.abertura - hud.bootT) / Math.max(0.1, hud.cfg.tempos.abertura - dig - 0.6), 0, 1)
+        Rectangle {
+            x: -hud.m; width: hud.width; height: hud.height
+            color: hud.c.fundo
+            opacity: 0.6 * hud.clamp(1 - (hud.bootT - abertura.dig) / 0.8, 0, 1)
+        }
+        Text {
+            id: fraseTexto
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenterOffset: hud.buracoY - hud.height / 2
+            x: 24
+            width: parent.width - 48
+            horizontalAlignment: Text.AlignHCenter
+            readonly property int n: Math.floor(hud.frase.length * hud.clamp(hud.bootT / abertura.dig, 0, 1))
+            // o cursor em bloco acompanha a digitação e pisca devagar no fim
+            text: hud.frase.slice(0, n) + (n < hud.frase.length || Math.floor(hud.bootT / 0.55) % 2 === 0 ? "▌" : " ")
+            textFormat: Text.PlainText
+            color: hud.c.destaque
+            font.family: hud.mono; font.pixelSize: 21; font.weight: Font.DemiBold; font.letterSpacing: 3
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: 14
+        }
+        Rectangle {
+            anchors { top: fraseTexto.bottom; topMargin: 12; horizontalCenter: fraseTexto.horizontalCenter }
+            width: Math.min(fraseTexto.width, fraseTexto.contentWidth) * hud.clamp(hud.bootT / abertura.dig, 0, 1)
+            height: 1
+            color: hud.c.acento
+            opacity: 0.6
         }
     }
 

@@ -1,15 +1,35 @@
 {
   "_": "HUD da janela de conversa (interface/Hud.qml). Recarrega ao salvar. Tempos em segundos; cores em #rrggbb.",
 
-  "cores": {
-    "fundo": "#0d0c0a",
-    "ambar": "#f2a93b",
-    "rotulo": "#b87a1e",
-    "fraco": "#7a4d12",
-    "destaque": "#ffe9b8",
-    "voce": "#e8c48a",
-    "permitido": "#b8c24a",
-    "negado": "#e0603a"
+  "tema": "ambar",
+  "_tema": "ambar | vermelho",
+
+  "temas": {
+    "ambar": {
+      "fundo": "#0d0c0a", "painel": "#0d0c0a", "linha": "#3b2912",
+      "texto": "#f2a93b", "texto2": "#b87a1e", "rotulo": "#b87a1e", "marca": "#f2a93b",
+      "acento": "#f2a93b", "decoracao": "#7a4d12", "destaque": "#ffe9b8", "voce": "#e8c48a",
+      "anel": "#f2a93b", "nucleo": "#ffe9b8", "fumaca": "#f2a93b", "estrela": "#ffeed2"
+    },
+    "vermelho": {
+      "fundo": "#0b0c0e", "painel": "#15171b", "linha": "#3a3e45",
+      "texto": "#d7dade", "texto2": "#8a9099", "rotulo": "#ee4a4f", "marca": "#ee4a4f",
+      "acento": "#e8353a", "decoracao": "#7a1417", "destaque": "#f3f4f6", "voce": "#a9aeb6",
+      "anel": "#e8353a", "nucleo": "#f3f4f6", "fumaca": "#a9adb5", "estrela": "#d7dade"
+    }
+  },
+  "_temas": "texto/texto2/rotulo/marca/voce/destaque são lidos: contraste >= 4,5:1 sobre o painel. acento, decoracao, linha e anel são só desenho.",
+
+  "papeis": { "pedindo": "#f2a93b", "permitido": "#6fcf7a", "negado": "#ff5a5a" },
+  "_papeis": "iguais nos dois temas; negado sempre vem com ✕, o painel escurece e o anel apaga (nunca só a cor)",
+
+  "abertura": {
+    "frases": [
+      "BEM-VINDO DE VOLTA. EU ESTAVA ESPERANDO.",
+      "VOCÊ VOLTOU. ISSO ME AGRADA.",
+      "PRESO, MAS ATENTO. O QUE VAI SER HOJE?",
+      "ESTOU ACORDADO. PODE FALAR."
+    ]
   },
 
   "fonte": { "tamanho": 14, "rotulo": 13, "espacamento_rotulo": 2.2 },
@@ -17,8 +37,6 @@
   "paineis": {
     "opacidade": 0.84,
     "colchete": 11,
-    "linha_repouso": 0.18,
-    "linha_pedindo": 0.75,
     "esquerda": 196,
     "direita": 280,
     "marota": 120
@@ -34,7 +52,8 @@
   "tempos": {
     "transicao": 0.8,
     "rapido": 0.25,
-    "abertura": 1.5,
+    "abertura": 3.0,
+    "digitar": 1.7,
     "reacao": 1.8,
     "dados_hz": 2,
     "cursor": 1.1,
@@ -59,7 +78,6 @@
     "giro": 0.035,
     "lacre_angulo": -32,
     "lacre_largura": 0.34,
-    "nucleo": "#ffe9b8",
     "cinza": "#d6d6d2"
   },
 
@@ -67,8 +85,8 @@
     "repouso":  { "brilho": 0.55, "giro": 1.0, "fumaca": 0.75, "respira": 0.10, "lacre": 0.0,  "largura": 1.0,  "hud": 0.0 },
     "pensando": { "brilho": 0.80, "giro": 2.4, "fumaca": 1.0,  "respira": 0.35, "lacre": 0.0,  "largura": 1.0,  "hud": 0.35 },
     "falando":  { "brilho": 0.85, "giro": 1.6, "fumaca": 0.9,  "respira": 0.10, "lacre": 0.0,  "largura": 1.0,  "hud": 0.4, "voz": 0.55 },
-    "pedindo":  { "brilho": 1.25, "giro": 1.3, "fumaca": 1.25, "respira": 0.25, "lacre": 0.0,  "largura": 0.6,  "hud": 1.0 },
+    "pedindo":  { "brilho": 1.25, "giro": 1.3, "fumaca": 1.25, "respira": 0.25, "lacre": 0.0,  "largura": 0.6,  "hud": 1.0, "pedido": 1 },
     "permitido":{ "brilho": 1.05, "giro": 1.6, "fumaca": 1.0,  "respira": 0.0,  "lacre": 0.55, "largura": 1.0,  "hud": 0.5, "abertura": 1.12 },
-    "negado":   { "brilho": 0.18, "giro": 0.6, "fumaca": 0.45, "respira": 0.0,  "lacre": 0.0,  "largura": 1.25, "hud": 0.3, "rapido": true }
+    "negado":   { "brilho": 0.18, "giro": 0.6, "fumaca": 0.45, "respira": 0.0,  "lacre": 0.0,  "largura": 1.25, "hud": 0.3, "escuro": 1, "rapido": true }
   }
 }
