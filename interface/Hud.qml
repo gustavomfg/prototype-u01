@@ -65,7 +65,7 @@ Item {
         efeitos: { grade: 0.045, grade_passo: 32, scanlines: true, scanlines_opacidade: 0.05 },
         tempos: { transicao: 0.8, rapido: 0.25, abertura: 3.0, digitar: 1.7, reacao: 1.8, dados_hz: 2, cursor: 1.1, armar_pedido: 0.8 },
         requisicoes: { limite_dia: 50 },
-        fundo: { modo: "vivo", monocromatico: false, fps: 24, fps_repouso: 12, resolucao: 0.5, x: null, y: 0.43, raio: 58,
+        fundo: { modo: "vivo", monocromatico: false, fps: 24, fps_repouso: 6, resolucao: 0.5, x: null, y: 0.43, raio: 58,
                  fumaca: 0.6, estrelas: 0.7, giro: 0.035,
                  nucleo: "#ffe9b8", cinza: "#d6d6d2" },
         estados: {
@@ -175,9 +175,13 @@ Item {
         vai("escuro", e.escuro ?? 0);
         if (cfg.fundo.modo === "vivo") fase += dt * cfg.fundo.giro * s.giro;
         if (voz) {
-            const o = onda.slice(-39);
-            o.push(clima === "falando" ? nivel : 0);
-            onda = o;
+            // em silêncio a onda já zerada não muda: não remexe as 40 barras a cada quadro
+            const v = clima === "falando" ? nivel : 0;
+            if (v > 0 || onda.some(x => x > 0)) {
+                const o = onda.slice(-39);
+                o.push(v);
+                onda = o;
+            }
         }
         quieto = move < 0.003 && boot >= 1 && !reagindo;
     }

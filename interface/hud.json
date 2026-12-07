@@ -70,7 +70,7 @@
     "_modo": "vivo | estatico (só o anel pulsa) | desligado",
     "monocromatico": false,
     "fps": 24,
-    "fps_repouso": 12,
+    "fps_repouso": 6,
     "resolucao": 0.5,
     "x": null,
     "_x": "null = no vão entre a conversa e a CONTENÇÃO; ou uma fração da largura (0..1)",
