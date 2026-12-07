@@ -91,31 +91,15 @@ não rodam em X11 e apps Flatpak não abrem (o bwrap aninhado é barrado).
 
 ## A Mente na tela
 `interface/shell.qml` (Quickshell): um ícone no canto e a janela de conversa, que é o HUD (`interface/Hud.qml`,
-descrito mais abaixo). Com `ULTRON_HUD=0`, a janela anterior, descrita aqui.
-- **`interface/visual.json`:** o véu atrás do texto e o tempo da gaveta (só a janela anterior).
-
-### A janela de conversa (a anterior, com `ULTRON_HUD=0`)
-A conversa em primeiro plano, centralizada.
-- **Topo:** nome, o estado (em repouso, pensando, falando, aguardando você) e três controles: voz, registro e
-  "×".
-- **Conversa:** histórico rolável; as suas falas à direita, as dele à esquerda com um fio que fica aceso
-  enquanto a resposta chega em streaming (com cursor); ações de ferramenta em linha fina (▲ feita, ▽ negada);
-  saídas de comando (`/memoria`, `/reflexoes`) em bloco monoespaçado; "pensando ·" enquanto ele pensa.
-- **Campo de texto embaixo:** Enter envia, Shift+Enter quebra a linha, `/` mostra os comandos com descrição
-  (clique ou Tab completa), Esc fecha a janela. Máximo de 8000 caracteres por mensagem (e 16 KB na linha).
-  Com um pedido aberto, a janela abre sem foco no campo: ele só recebe o teclado se você clicar nele.
+descrito mais abaixo).
 - **Ligada ao Java:** o que você digita entra no mesmo turno da conversa do terminal (Gate, Policy, jaulas,
   contador de requisições e memória iguais). A resposta chega em streaming, as ações aparecem como eventos e
   a saída dos comandos vem num bloco só. Mensagem mandada enquanto ele pensa aparece na hora e entra numa
   fila: é respondida depois, na ordem. Ao abrir, a janela recebe o histórico (o fim da conversa anterior e o
-  que já foi dito nesta). O botão de voz vale como antes, lembrado no banco.
-- **Pedido de permissão:** com a janela aberta, o cartão aparece sobre a conversa, logo acima do campo; com
-  ela fechada, sobre o ícone, como antes. Os dois têm o motivo, o comando ou caminho completo, Permitir e Negar.
-- **Registro numa gaveta** (botão do meio no topo): hoje (falas, permitidas, negadas), requisições ao modelo,
-  modelo com "trocar" (preenche `/modelo `), memórias com "esquecer" em cada uma, reflexões com "ver" e
-  "reverter", "lembrar agora", "refletir", "limpar conversa" e "encerrar o Ultron". O que apaga ou encerra
-  pede um segundo clique ("apagar?", "voltar?", "encerrar?"). Todos os controles mandam o mesmo texto que você
-  digitaria (`/esquecer 3`, `/lembrar`...), pelo mesmo caminho do campo.
+  que já foi dito nesta). Os comandos (`/memoria`, `/esquecer 3`, `/reflexoes`, `/reverter 2`, `/modelo …`,
+  `/limpar`, `/sair`) são digitados no campo, pelo mesmo caminho da conversa.
+- **Pedido de permissão:** com a janela aberta, o cartão vira o painel central do HUD; com ela fechada,
+  aparece sobre o ícone. Os dois têm o motivo, o comando ou caminho completo, Permitir e Negar.
 - **O ícone:** um anel escuro de 88×88 no canto inferior direito (o buraco negro do HUD em miniatura, parado):
   vermelho em repouso, âmbar com pedido aberto, verde ou vermelho vivo por 1,8 s no fim de um pedido.
   Clique esquerdo abre e fecha a janela; direito liga e desliga a voz. É uma camada `Top` sem teclado
@@ -125,7 +109,7 @@ A conversa em primeiro plano, centralizada.
 **Segurança do campo de texto:** o campo só produz `{"t":"mensagem","texto":…}`, e no Java a mensagem só vai
 para a fila da conversa: não há caminho dela até o pedido aberto. A única saída que responde a pedido é o
 clique no cartão (só mouse, armado em 0,8 s, com o token). Só a conexão autenticada pode mandar mensagem. Texto que vem do modelo, de arquivos ou de
-comandos é mostrado como texto puro (`PlainText`, inclusive nos números da gaveta): nada vira HTML, link ou ação.
+comandos é mostrado como texto puro (`PlainText`): nada vira HTML, link ou ação.
 O roteiro da demonstração confere isso:
 - com um pedido aberto e armado, digitar e dar Enter em `{"t":"resposta","id":…,"permitir":true}`,
   "Permitir", "sim" e o mesmo com quebra de linha ou U+2028 nunca gera uma resposta;
@@ -133,11 +117,10 @@ O roteiro da demonstração confere isso:
 - branco e textos longos demais não saem; Shift+Enter não envia;
 - `<b>`, `<a href>`, `<img onerror>`, `<script>` e markdown aparecem como letras.
 
-### O HUD (a janela padrão)
+### O HUD (a janela de conversa)
 Uma janela de painel de controle, 1200×760, mesma classe `ultron`, em dois temas (`tema` no `hud.json`):
 `vermelho` (o padrão: vermelho, prata e chumbo sobre preto frio) e `ambar` (fósforo âmbar sobre preto-quente).
-É a janela do `./ultron`; `ULTRON_HUD=0 ./ultron` volta para a janela de cima. Sem o Java,
-`testes/hud-demo.py`. Tudo original, nada copiado de outro projeto.
+É a janela do `./ultron`. Sem o Java, `testes/hud-demo.py`. Tudo original, nada copiado de outro projeto.
 - **Topo:** ULTRON, estado (REPOUSO, PENSANDO, FALANDO, PEDINDO; PERMITIDO/NEGADO por um instante), CPU e RAM
   do sistema (de `/proc/stat` e `/proc/meminfo`, só leitura, uma vez por segundo), tempo ligado, relógio e ×.
 - **Esquerda:** o estado do Ultron em destaque (grande, na cor do papel, com ✓/✕ no fim de um pedido e uma
@@ -190,8 +173,7 @@ Uma janela de painel de controle, 1200×760, mesma classe `ultron`, em dois tema
   ou barrada (`Registro.estado`).
 - **Voz:** a onda só se mexe com áudio tocando; quando o estado sai de "falando" (fala terminada ou
   interrompida) ou a voz é desligada, ela zera na hora, mesmo com envelope sobrando.
-- **Testes:** `testes/interface-demo.py --roteiro <pasta>` roda o roteiro da janela no HUD (com
-  `ULTRON_HUD=0`, na janela anterior): Enter nunca aprova, texto hostil vira letras, foco, tamanho no Hyprland.
+- **Testes:** `testes/interface-demo.py --roteiro <pasta>` roda o roteiro da janela no HUD: Enter nunca aprova, texto hostil vira letras, foco, tamanho no Hyprland.
   `testes/hud-demo.py <pasta>` gera, para cada tema, as fotos por estado, `hud.mp4` e `abertura.mp4` (com
   `--gifs`, um GIF por estado) e `comparar-<estado>.png` com os dois temas lado a lado, fora da tela e em tempo
   simulado (na GPU, com `QT_QUICK_BACKEND=rhi QSG_RHI_BACKEND=opengl`).

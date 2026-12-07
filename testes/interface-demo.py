@@ -311,8 +311,6 @@ try:
         test("janela", aberta=True); time.sleep(3)
         say("ultron", "Uma conversa parada, para medir o repouso com a janela aberta.")
         print(f"CPU do qs, janela aberta em repouso ({cpu_s:.0f}s): {cpu_of(qs.pid, cpu_s):.1f}%", flush=True)
-        test("gaveta", aberta=True); time.sleep(2)
-        print(f"CPU do qs, janela com a gaveta aberta ({cpu_s:.0f}s): {cpu_of(qs.pid, cpu_s):.1f}%", flush=True)
 
     elif script:
         shot = lambda name: (test("retrato", nome=name), time.sleep(0.8))
@@ -322,7 +320,7 @@ try:
         check(w is not None, "a janela aparece no Hyprland com a classe 'ultron'")
         if w:
             check(w["floating"], "abre flutuante (tamanho fixo), sem regra no Hyprland")
-            tam = [1200, 760] if os.environ.get("ULTRON_HUD") != "0" else [980, 720]
+            tam = [1200, 760]
             check(w["size"] == tam, f"tamanho próprio {tam[0]}×{tam[1]} (veio {w['size']})")
             mon = next(m for m in json.loads(subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True).stdout)
                        if m["id"] == w["monitor"])
@@ -410,8 +408,6 @@ try:
         test("digitar", texto="")
         command("/reflexoes")
         time.sleep(0.4)
-        test("gaveta", aberta=True); time.sleep(1.0); shot("gaveta")
-        test("gaveta", aberta=False); time.sleep(0.5)
 
         # --- fechar: o foco volta para onde estava; o ícone fica no canto
         test("janela", aberta=False); time.sleep(1.0)

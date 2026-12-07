@@ -3,9 +3,8 @@
 //
 // Dois modos:
 // - o ícone (um anel, 88×88, no canto, camada Top, sem teclado), com balão curto quando a janela está fechada;
-// - a janela de conversa (app-id "ultron", tamanho fixo: o Hyprland a deixa flutuante e centralizada
-//   sozinho): o HUD (Hud.qml, hud.json); com ULTRON_HUD=0, a janela anterior (a conversa em primeiro plano,
-//   o campo de texto embaixo e o registro numa gaveta lateral; ritmo em visual.json).
+// - a janela de conversa, o HUD (Hud.qml, hud.json): app-id "ultron", tamanho fixo, então o Hyprland a deixa
+//   flutuante e centralizada sozinho.
 //
 // Segurança:
 // - token só pelo ambiente; nada que o Ultron executa alcança o socket;
@@ -32,9 +31,6 @@ ShellRoot {
     property bool armed: false
     readonly property bool asking: request !== null
     property bool windowOpen: Quickshell.env("ULTRON_MENTE_JANELA") === "1"
-    // a janela é o HUD (Hud.qml, em hud.json); ULTRON_HUD=0 volta para a janela anterior
-    readonly property bool hud: Quickshell.env("ULTRON_HUD") !== "0"
-    property bool drawerOpen: false
     // voz: desligada por padrão; quem fala e lembra a escolha é o Java (TTS local na sandbox); aqui só o botão
     property bool voiceOn: false
     property string notice: ""           // aviso curto no balão (ex.: "voz ligada")
@@ -86,40 +82,13 @@ ShellRoot {
 
     readonly property color ink: "#06070a"
     readonly property color panel: "#0b0d11"
-    readonly property color line1: "#1f2328"
     readonly property color text1: "#e6e8e1"
     readonly property color bone: "#c7ccc2"
     readonly property color dim: "#7d837c"
     readonly property color amber: "#ffb020"
-    readonly property string mono: "JetBrains Mono"
-    readonly property color stateColor: root.asking ? root.amber
-        : root.mode === "pensando" || root.mode === "falando" ? root.text1 : root.dim
-    readonly property string stateText: root.asking ? "aguardando você"
-        : ({ repouso: "em repouso", pensando: "pensando", falando: "falando", pedindo: "aguardando você" })[root.mode] ?? root.mode
-
-    FontLoader { id: archivo; source: Qt.resolvedUrl("fonts/Archivo.ttf") }
-
-    // ---------------------------------------------------------------- visual.json (recarrega ao salvar)
-    readonly property var defaults: ({
-        conversa: { veu: 0.62, gaveta_s: 0.24 }
-    })
-    property var visual: defaults
-    FileView {
-        id: visualFile
-        path: Quickshell.shellPath("visual.json")
-        watchChanges: true
-        onFileChanged: reload()
-        onLoaded: {
-            try {
-                const v = JSON.parse(text());
-                // o que faltar ou vier errado fica no padrão
-                root.visual = { conversa: Object.assign({}, root.defaults.conversa, v.conversa ?? {}) };
-            } catch (e) {
-                console.warn("visual.json inválido, usando o padrão:", e);
-                root.visual = root.defaults;
-            }
-        }
-    }
+    readonly property string mono: monoFont.name
+    FontLoader { id: monoFont; source: Qt.resolvedUrl("fonts/JetBrainsMono-Regular.ttf") }
+    FontLoader { source: Qt.resolvedUrl("fonts/JetBrainsMono-SemiBold.ttf") }
 
     // ---------------------------------------------------------------- ligação com o Java
     Socket {
@@ -152,7 +121,7 @@ ShellRoot {
         root.armed = false;
     }
 
-    // O campo de texto e os controles da gaveta: sempre {"t":"mensagem"}, nunca uma resposta.
+    // O campo de texto: sempre {"t":"mensagem"}, nunca uma resposta.
     readonly property int maxMessage: 8000
     readonly property int maxLine: 16384               // o teto do Java por linha (Mente.MAX_IN)
     function utf8Bytes(s) {
@@ -249,102 +218,6 @@ ShellRoot {
     }
 
     // ---------------------------------------------------------------- peças
-    // Um botão só de mouse. Com "confirmar", o primeiro clique pede confirmação e só o segundo age.
-    component Botao: Rectangle {
-        id: b
-        property string label
-        property string confirm: ""
-        property bool danger: false
-        property bool armedConfirm: false
-        signal fired()
-        implicitWidth: lbl.implicitWidth + 22
-        implicitHeight: 30
-        radius: 7
-        color: b.armedConfirm ? Qt.rgba(1, 0.69, 0.13, 0.14) : (ma.containsMouse ? "#171a1f" : "transparent")
-        border.width: 1
-        border.color: b.armedConfirm ? root.amber : (ma.containsMouse ? "#3c413c" : root.line1)
-        Text {
-            id: lbl
-            anchors.centerIn: parent
-            text: b.armedConfirm ? b.confirm : b.label
-            textFormat: Text.PlainText
-            color: b.armedConfirm ? root.amber : (b.danger ? "#d9a79a" : root.bone)
-            font.family: root.mono
-            font.pixelSize: 12
-        }
-        Timer { id: disarm; interval: 3000; onTriggered: b.armedConfirm = false }
-        MouseArea {
-            id: ma
-            anchors.fill: parent
-            hoverEnabled: true
-            acceptedButtons: Qt.LeftButton
-            cursorShape: Qt.PointingHandCursor
-            onClicked: {
-                if (b.confirm !== "" && !b.armedConfirm) { b.armedConfirm = true; disarm.restart(); return; }
-                b.armedConfirm = false;
-                b.fired();
-            }
-        }
-    }
-
-    // Ícones finos desenhados uma vez (Canvas só repinta quando muda).
-    component Glifo: Rectangle {
-        id: g
-        property string kind            // fechar | voz | gaveta | enviar
-        property bool on: false
-        property string tip: ""
-        signal clicked()
-        width: 34; height: 34; radius: 8
-        color: gma.containsMouse ? "#171a1f" : "transparent"
-        border.width: 1
-        border.color: gma.containsMouse ? "#3c413c" : (g.on && g.kind === "gaveta" ? root.line1 : "transparent")
-        onOnChanged: cv.requestPaint()
-        Canvas {
-            id: cv
-            anchors.centerIn: parent
-            width: 18; height: 18
-            onPaint: {
-                const c = getContext("2d");
-                c.reset();
-                c.strokeStyle = c.fillStyle = (g.on || g.kind !== "voz") ? "#d7dbd2" : "#7d837c";
-                c.lineWidth = 1.5; c.lineCap = "round"; c.lineJoin = "round";
-                if (g.kind === "fechar") {
-                    c.beginPath(); c.moveTo(3, 3); c.lineTo(15, 15); c.moveTo(15, 3); c.lineTo(3, 15); c.stroke();
-                } else if (g.kind === "voz") {
-                    c.beginPath(); c.moveTo(1, 7); c.lineTo(4, 7); c.lineTo(8, 3); c.lineTo(8, 15); c.lineTo(4, 11); c.lineTo(1, 11); c.closePath(); c.fill();
-                    if (g.on) {
-                        c.beginPath(); c.arc(9, 9, 4, -0.9, 0.9); c.stroke();
-                        c.beginPath(); c.arc(9, 9, 7.5, -0.9, 0.9); c.stroke();
-                    } else {
-                        c.beginPath(); c.moveTo(11, 6); c.lineTo(17, 12); c.moveTo(17, 6); c.lineTo(11, 12); c.stroke();
-                    }
-                } else if (g.kind === "gaveta") {
-                    c.strokeRect(1.5, 2.5, 15, 13);
-                    c.beginPath(); c.moveTo(11, 3); c.lineTo(11, 15); c.stroke();
-                    if (g.on) c.fillRect(11, 3, 5, 12);
-                } else if (g.kind === "enviar") {
-                    c.beginPath(); c.moveTo(9, 15); c.lineTo(9, 3); c.moveTo(4, 8); c.lineTo(9, 3); c.lineTo(14, 8); c.stroke();
-                }
-            }
-        }
-        Text {
-            visible: gma.containsMouse && g.tip !== ""
-            anchors { top: parent.bottom; topMargin: 6; horizontalCenter: parent.horizontalCenter }
-            text: g.tip
-            color: root.dim
-            font.family: root.mono
-            font.pixelSize: 11
-        }
-        MouseArea {
-            id: gma
-            anchors.fill: parent
-            hoverEnabled: true
-            acceptedButtons: Qt.LeftButton
-            cursorShape: Qt.PointingHandCursor
-            onClicked: g.clicked()
-        }
-    }
-
     // Um botão do cartão: só clique esquerdo, só depois de armado.
     component Choice: Rectangle {
         id: choice
@@ -359,7 +232,7 @@ ShellRoot {
             anchors.centerIn: parent
             text: choice.label
             color: choice.primary ? root.ink : root.text1
-            font.family: archivo.name
+            font.family: root.mono
             font.pixelSize: 15
             font.weight: choice.primary ? Font.ExtraBold : Font.Normal
         }
@@ -393,11 +266,10 @@ ShellRoot {
                 text: "PEDIDO DE PERMISSÃO · " + (root.request?.ferramenta ?? "")
                 textFormat: Text.PlainText
                 color: root.amber
-                font.family: archivo.name
+                font.family: root.mono
                 font.pixelSize: 11
                 font.weight: Font.Bold
                 font.letterSpacing: 2
-                font.variableAxes: { "wdth": 112 }
             }
             Text {
                 width: parent.width
@@ -406,7 +278,7 @@ ShellRoot {
                 textFormat: Text.PlainText
                 color: root.text1
                 wrapMode: Text.WordWrap
-                font.family: archivo.name
+                font.family: root.mono
                 font.pixelSize: 15
                 lineHeight: 1.2
             }
@@ -500,7 +372,7 @@ ShellRoot {
                     color: root.bone
                     wrapMode: Text.WordWrap
                     maximumLineCount: 3
-                    font.family: archivo.name
+                    font.family: root.mono
                     font.pixelSize: 15
                     lineHeight: 1.2
                 }
@@ -564,23 +436,22 @@ ShellRoot {
         title: "Ultron"
         color: root.ink
         // tamanho fixo: o Hyprland trata como janela de tamanho fixo e a abre flutuante e centralizada
-        implicitWidth: root.hud ? 1200 : 980
-        implicitHeight: root.hud ? 760 : 720
-        minimumSize: root.hud ? Qt.size(1200, 760) : Qt.size(980, 720)
-        maximumSize: root.hud ? Qt.size(1200, 760) : Qt.size(980, 720)
+        implicitWidth: 1200
+        implicitHeight: 760
+        minimumSize: Qt.size(1200, 760)
+        maximumSize: Qt.size(1200, 760)
         // fechar a janela só volta ao ícone: não encerra o Ultron nem responde pedido aberto
         onVisibleChanged: {
             if (!visible) root.windowOpen = false;
             // abre já recebendo o teclado, menos com pedido aberto: aí o foco fica no corpo da janela (que só
             // conhece o Esc) e vai ao campo só por clique, mesmo que o campo estivesse com ele antes de fechar
-            else Qt.callLater(() => root.asking ? root.windowFace().forceActiveFocus() : root.field().forceActiveFocus());
+            else Qt.callLater(() => { const f = root.asking ? root.windowFace() : root.field(); if (f) f.forceActiveFocus(); });
         }
 
         // o HUD: só entradas e saídas; as mesmas funções da janela anterior (send, answer, setVoice)
         Loader {
             id: hudLoader
             anchors.fill: parent
-            active: root.hud
             sourceComponent: Component {
                 Hud {
                     estado: root.mode
@@ -601,587 +472,22 @@ ShellRoot {
                 }
             }
         }
-
-        Item {
-            id: bigFace
-            anchors.fill: parent
-            visible: !root.hud
-            enabled: !root.hud
-            focus: !root.hud
-            // Esc fecha a janela. Só isso: nenhuma tecla decide pedido.
-            Keys.onEscapePressed: event => { root.windowOpen = false; event.accepted = true; }
-
-            readonly property real drawerW: 360
-            readonly property real colW: Math.min(640, width - (root.drawerOpen ? drawerW : 0) - 72)
-            readonly property real colX: Math.round((width - (root.drawerOpen ? drawerW : 0) - colW) / 2)
-
-            // um véu atrás da conversa, para ler por cima das fibras
-            Rectangle {
-                x: bigFace.colX - 90
-                width: bigFace.colW + 180
-                anchors { top: parent.top; bottom: parent.bottom }
-                Behavior on x { NumberAnimation { duration: root.visual.conversa.gaveta_s * 1000; easing.type: Easing.OutCubic } }
-                gradient: Gradient {
-                    orientation: Gradient.Horizontal
-                    GradientStop { position: 0.0; color: "transparent" }
-                    GradientStop { position: 0.16; color: Qt.rgba(0.024, 0.027, 0.04, root.visual.conversa.veu) }
-                    GradientStop { position: 0.84; color: Qt.rgba(0.024, 0.027, 0.04, root.visual.conversa.veu) }
-                    GradientStop { position: 1.0; color: "transparent" }
-                }
-            }
-
-            // ---------------------------------------------------------- topo: nome, estado e controles
-            Item {
-                id: top
-                anchors { left: parent.left; right: parent.right; top: parent.top }
-                height: 60
-                Row {
-                    anchors { left: parent.left; leftMargin: 24; verticalCenter: parent.verticalCenter }
-                    spacing: 16
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "ULTRON"
-                        color: root.text1
-                        font.family: archivo.name
-                        font.pixelSize: 13
-                        font.weight: Font.Black
-                        font.letterSpacing: 6
-                        font.variableAxes: { "wdth": 125 }
-                    }
-                    Rectangle {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: chipRow.implicitWidth + 22; height: 26; radius: 13
-                        color: root.asking ? Qt.rgba(1, 0.69, 0.13, 0.12) : "#0e1014"
-                        border.width: 1
-                        border.color: root.asking ? Qt.rgba(1, 0.69, 0.13, 0.5) : root.line1
-                        Row {
-                            id: chipRow
-                            anchors.centerIn: parent
-                            spacing: 8
-                            Rectangle {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 6; height: 6; radius: 3
-                                color: root.stateColor
-                                // respira devagar quando há atividade (usa o relógio da batida)
-                                opacity: root.mode === "repouso" && !root.asking ? 0.6 : 0.55 + 0.45 * Math.abs(Math.sin(root.real * 1.6))
-                            }
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: root.stateText
-                                textFormat: Text.PlainText
-                                color: root.stateColor
-                                font.family: root.mono
-                                font.pixelSize: 12
-                            }
-                        }
-                    }
-                }
-                Row {
-                    anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
-                    spacing: 4
-                    Glifo { kind: "voz"; on: root.voiceOn; tip: root.voiceOn ? "voz ligada" : "voz desligada"; onClicked: root.setVoice(!root.voiceOn) }
-                    Glifo { kind: "gaveta"; on: root.drawerOpen; tip: "registro"; onClicked: root.drawerOpen = !root.drawerOpen }
-                    Glifo { kind: "fechar"; tip: "fechar (Esc)"; onClicked: root.windowOpen = false }
-                }
-            }
-
-            // ---------------------------------------------------------- a conversa
-            ListView {
-                id: list
-                x: bigFace.colX
-                width: bigFace.colW
-                Behavior on x { NumberAnimation { duration: root.visual.conversa.gaveta_s * 1000; easing.type: Easing.OutCubic } }
-                anchors { top: top.bottom; bottom: inlineCard.visible ? inlineCard.top : composerBox.top; bottomMargin: 14 }
-                clip: true
-                model: chat
-                spacing: 16
-                boundsBehavior: Flickable.StopAtBounds
-                property bool stick: true      // grudado no fim enquanto não rolar para cima
-                onMovementEnded: stick = atYEnd
-                onContentHeightChanged: if (stick) Qt.callLater(positionViewAtEnd)
-                onHeightChanged: if (stick) Qt.callLater(positionViewAtEnd)
-                header: Item { width: 1; height: 8 }
-
-                delegate: Item {
-                    id: row
-                    required property string who
-                    required property string text
-                    required property bool live
-                    readonly property bool mine: who === "voce"
-                    readonly property bool sys: who === "sistema"
-                    readonly property bool ev: who === "evento"
-                    width: ListView.view.width
-                    height: bubble.height
-
-                    // a medida natural (linha mais longa) para a bolha das suas falas
-                    Text { id: probe; visible: false; text: row.text; textFormat: Text.PlainText; font: body.font }
-
-                    Rectangle {
-                        id: bubble
-                        x: row.mine ? row.width - width : 0
-                        width: row.mine ? Math.min(row.width * 0.8, probe.implicitWidth + 30) : row.width
-                        height: body.height + (row.mine || row.sys ? 22 : 0)
-                        radius: 12
-                        color: row.mine ? "#13161b" : (row.sys ? Qt.rgba(0.043, 0.051, 0.067, 0.92) : "transparent")
-                        border.width: row.sys ? 1 : 0
-                        border.color: root.line1
-                        // a fala dele: um fio à esquerda, mais vivo enquanto chega
-                        Rectangle {
-                            visible: row.who === "ultron"
-                            width: 2; radius: 1
-                            anchors { left: parent.left; top: parent.top; bottom: parent.bottom; topMargin: 4; bottomMargin: 4 }
-                            color: row.live ? root.text1 : "#3a3f3a"
-                        }
-                        // texto puro: selecionável para copiar, nunca interpretado (sem HTML, sem links)
-                        TextEdit {
-                            id: body
-                            x: row.who === "ultron" ? 18 : (row.mine || row.sys ? 15 : 0)
-                            y: row.mine || row.sys ? 11 : 0
-                            width: bubble.width - x - (row.mine || row.sys ? 15 : 0)
-                            text: row.text + (row.live ? " ▍" : "")
-                            textFormat: TextEdit.PlainText
-                            readOnly: true
-                            selectByMouse: true
-                            activeFocusOnPress: false
-                            wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
-                            color: row.ev ? root.dim : (row.mine ? root.bone : root.text1)
-                            selectionColor: "#3a3f46"
-                            font.family: row.sys || row.ev ? root.mono : archivo.name
-                            font.pixelSize: row.who === "ultron" ? 17 : (row.mine ? 15 : (row.ev ? 12 : 13))
-                            font.variableAxes: { "wght": row.who === "ultron" ? 340 : 400 }
-                        }
-                    }
-                }
-
-                footer: Item {
-                    width: list.width
-                    height: root.mode === "pensando" && !root.asking ? 34 : 0
-                    visible: height > 0
-                    Text {
-                        anchors { left: parent.left; leftMargin: 18; bottom: parent.bottom }
-                        text: "pensando " + "·".repeat(1 + Math.floor(root.real * 1.5) % 3)
-                        color: root.dim
-                        font.family: root.mono
-                        font.pixelSize: 13
-                    }
-                }
-            }
-
-            // vazio: um convite discreto
-            Column {
-                visible: chat.count === 0
-                anchors.centerIn: list
-                spacing: 10
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: "Fale com o Ultron."
-                    color: root.bone
-                    font.family: archivo.name
-                    font.pixelSize: 24
-                    font.weight: Font.Light
-                }
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: "Digite / para ver os comandos."
-                    color: root.dim
-                    font.family: root.mono
-                    font.pixelSize: 12
-                }
-            }
-
-            // o pedido dentro da janela (com ela aberta, o cartão do canto some)
-            Pedido {
-                id: inlineCard
-                visible: root.asking
-                x: bigFace.colX
-                width: bigFace.colW
-                anchors { bottom: composerBox.top; bottomMargin: 14 }
-            }
-
-            // ---------------------------------------------------------- comandos sugeridos
-            readonly property var commands: [
-                { c: "/memoria", a: false, d: "lista as memórias" },
-                { c: "/lembrar", a: false, d: "guarda agora o que importa da conversa" },
-                { c: "/esquecer", a: true, d: "<n> apaga a memória n" },
-                { c: "/limpar", a: false, d: "esquece a conversa atual (memórias ficam)" },
-                { c: "/modelo", a: true, d: "<id> troca o modelo" },
-                { c: "/refletir", a: false, d: "relê as memórias e reflete agora" },
-                { c: "/reflexoes", a: false, d: "[n] lista as reflexões ou mostra uma" },
-                { c: "/reverter", a: true, d: "<n> volta ao que pensava na reflexão n" },
-                { c: "/sair", a: false, d: "guarda a memória e encerra o Ultron" }
-            ]
-            readonly property var matches: {
-                const t = input.text;
-                if (!t.startsWith("/") || /\s/.test(t)) return [];
-                return commands.filter(x => x.c.startsWith(t));
-            }
-            function complete(cmd) {
-                input.text = cmd.c + (cmd.a ? " " : "");
-                input.cursorPosition = input.text.length;
-                input.forceActiveFocus();
-            }
-            Rectangle {
-                id: suggest
-                visible: bigFace.matches.length > 0
-                x: bigFace.colX
-                width: bigFace.colW
-                anchors { bottom: composerBox.top; bottomMargin: 8 }
-                z: 5
-                height: sugCol.implicitHeight + 12
-                radius: 10
-                color: root.panel
-                border.width: 1
-                border.color: root.line1
-                Column {
-                    id: sugCol
-                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 6 }
-                    Repeater {
-                        model: bigFace.matches
-                        delegate: Rectangle {
-                            required property var modelData
-                            required property int index
-                            width: sugCol.width
-                            height: 30
-                            radius: 6
-                            color: sma.containsMouse || (index === 0 && bigFace.matches.length === 1) ? "#171a1f" : "transparent"
-                            Row {
-                                anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
-                                spacing: 14
-                                Text { text: modelData.c; textFormat: Text.PlainText; color: root.text1; font.family: root.mono; font.pixelSize: 13; width: 104 }
-                                Text { text: modelData.d; textFormat: Text.PlainText; color: root.dim; font.family: root.mono; font.pixelSize: 12 }
-                            }
-                            MouseArea {
-                                id: sma
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: bigFace.complete(modelData)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ---------------------------------------------------------- o campo de texto
-            // Enter envia a mensagem (nunca responde pedido); Shift+Enter quebra a linha; Tab completa
-            // o comando; Esc fecha a janela. Colar entra como texto puro.
-            function enter(shift) {
-                if (shift) { input.insert(input.cursorPosition, "\n"); return; }
-                if (root.send(input.text)) input.text = "";
-            }
-            Rectangle {
-                id: composerBox
-                x: bigFace.colX
-                width: bigFace.colW
-                anchors { bottom: hint.top; bottomMargin: 8 }
-                height: Math.min(150, Math.max(input.contentHeight, 22)) + 26
-                radius: 14
-                color: "#0d0f13"
-                border.width: 1
-                border.color: input.activeFocus ? "#3c413c" : root.line1
-                Flickable {
-                    id: inputScroll
-                    anchors { left: parent.left; right: sendBtn.left; top: parent.top; bottom: parent.bottom
-                              leftMargin: 16; rightMargin: 8; topMargin: 13; bottomMargin: 13 }
-                    contentHeight: input.contentHeight
-                    clip: true
-                    interactive: contentHeight > height
-                    function follow(r) {
-                        if (r.y < contentY) contentY = r.y;
-                        else if (r.y + r.height > contentY + height) contentY = r.y + r.height - height;
-                    }
-                    TextEdit {
-                        id: input
-                        width: inputScroll.width
-                        textFormat: TextEdit.PlainText
-                        wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
-                        selectByMouse: true
-                        persistentSelection: true
-                        color: root.text1
-                        selectionColor: "#3a3f46"
-                        font.family: archivo.name
-                        font.pixelSize: 16
-                        font.variableAxes: { "wght": 380 }
-                        enabled: root.linked
-                        onCursorRectangleChanged: inputScroll.follow(cursorRectangle)
-                        Keys.onPressed: event => {
-                            if (event.key === Qt.Key_Escape) {
-                                root.windowOpen = false;
-                                event.accepted = true;
-                            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                                bigFace.enter((event.modifiers & Qt.ShiftModifier) !== 0);
-                                event.accepted = true;
-                            } else if (event.key === Qt.Key_Tab) {
-                                if (bigFace.matches.length > 0) bigFace.complete(bigFace.matches[0]);
-                                event.accepted = true;
-                            }
-                        }
-                        Text {
-                            visible: input.text === "" && !input.preeditText
-                            text: root.linked ? "Fale com o Ultron…" : "sem ligação com o Ultron"
-                            color: "#5d625c"
-                            font: input.font
-                        }
-                    }
-                }
-                Glifo {
-                    id: sendBtn
-                    kind: "enviar"
-                    anchors { right: parent.right; rightMargin: 8; bottom: parent.bottom; bottomMargin: 7 }
-                    opacity: input.text.trim() === "" ? 0.35 : 1
-                    onClicked: bigFace.enter(false)
-                }
-            }
-            Text {
-                id: hint
-                x: bigFace.colX + 4
-                width: bigFace.colW
-                anchors { bottom: parent.bottom; bottomMargin: 14 }
-                text: root.flashText !== "" ? root.flashText
-                      : "Enter envia · Shift+Enter quebra a linha · / comandos · Esc fecha"
-                color: root.flashText !== "" ? root.amber : "#565b55"
-                font.family: root.mono
-                font.pixelSize: 11
-            }
-
-            // ---------------------------------------------------------- a gaveta do registro
-            Rectangle {
-                id: drawer
-                z: 8
-                width: bigFace.drawerW
-                anchors { top: top.bottom; bottom: parent.bottom }
-                x: root.drawerOpen ? parent.width - width : parent.width
-                Behavior on x { NumberAnimation { duration: root.visual.conversa.gaveta_s * 1000; easing.type: Easing.OutCubic } }
-                visible: x < parent.width
-                color: "#090a0e"
-                Rectangle { width: 1; anchors { left: parent.left; top: parent.top; bottom: parent.bottom } color: root.line1 }
-
-                Flickable {
-                    anchors { fill: parent; leftMargin: 24; rightMargin: 20; topMargin: 6 }
-                    contentHeight: led.implicitHeight + 30
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-
-                    Column {
-                        id: led
-                        width: parent.width
-                        spacing: 24
-
-                        component Label: Text {
-                            textFormat: Text.PlainText
-                            color: root.dim
-                            font.family: archivo.name
-                            font.pixelSize: 11
-                            font.weight: Font.Bold
-                            font.letterSpacing: 2
-                            font.variableAxes: { "wdth": 112 }
-                        }
-                        component Small: Text {
-                            color: root.dim
-                            font.family: root.mono
-                            font.pixelSize: 12
-                            textFormat: Text.PlainText
-                        }
-
-                        Text {
-                            visible: root.data.demo === true
-                            width: parent.width
-                            text: "DEMONSTRAÇÃO · sem modelo · dados lidos do banco real"
-                            color: root.amber
-                            font.family: root.mono
-                            font.pixelSize: 11
-                            wrapMode: Text.WordWrap
-                        }
-
-                        // hoje
-                        Column {
-                            width: parent.width; spacing: 10
-                            Label { text: "HOJE" }
-                            Grid {
-                                columns: 3; columnSpacing: 26; rowSpacing: 2
-                                component Num: Text { textFormat: Text.PlainText; color: root.text1; font.family: root.mono; font.pixelSize: 26 }
-                                component Cap: Text { textFormat: Text.PlainText; color: root.dim; font.family: root.mono; font.pixelSize: 11 }
-                                Num { text: root.data.hoje?.falas ?? "—" }
-                                Num { text: root.data.hoje?.permitidas ?? "—"; color: root.amber }
-                                Num { text: root.data.hoje?.negadas ?? "—" }
-                                Cap { text: "falas suas" }
-                                Cap { text: "permitidas" }
-                                Cap { text: "negadas/barradas" }
-                            }
-                        }
-
-                        // requisições e modelo
-                        Column {
-                            width: parent.width; spacing: 6
-                            Label { text: "REQUISIÇÕES AO MODELO HOJE" }
-                            Row {
-                                spacing: 12
-                                Text { text: root.data.requisicoes?.total ?? "—"; textFormat: Text.PlainText; color: root.text1; font.family: root.mono; font.pixelSize: 26 }
-                                Small {
-                                    anchors.bottom: parent.bottom; anchors.bottomMargin: 5
-                                    text: root.data.requisicoes === undefined ? "" :
-                                          "conversa " + (root.data.requisicoes.conversa ?? 0)
-                                          + " · memória " + (root.data.requisicoes["memória"] ?? 0)
-                                          + " · reflexão " + (root.data.requisicoes["reflexão"] ?? 0)
-                                }
-                            }
-                            Item { width: 1; height: 4 }
-                            Row {
-                                width: parent.width; spacing: 10
-                                Text {
-                                    width: parent.width - trocar.width - 10
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: root.data.modelo ?? "—"
-                                    textFormat: Text.PlainText
-                                    color: root.bone
-                                    elide: Text.ElideMiddle
-                                    font.family: root.mono
-                                    font.pixelSize: 13
-                                }
-                                Botao {
-                                    id: trocar
-                                    label: "trocar"
-                                    onFired: { input.text = "/modelo "; input.cursorPosition = input.text.length; input.forceActiveFocus(); }
-                                }
-                            }
-                        }
-
-                        // memórias
-                        Column {
-                            width: parent.width; spacing: 8
-                            Row {
-                                width: parent.width
-                                Label {
-                                    width: parent.width - lembrar.width
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: "MEMÓRIAS · " + (root.data.memorias?.total ?? "—")
-                                }
-                                Botao { id: lembrar; label: "lembrar agora"; onFired: root.send("/lembrar") }
-                            }
-                            Small {
-                                text: root.data.memorias === undefined ? "" :
-                                      "gustavo " + root.data.memorias.gustavo + " · mundo " + root.data.memorias.mundo
-                                      + " · si " + root.data.memorias.si
-                            }
-                            Repeater {
-                                model: root.data.lista_memorias ?? []
-                                delegate: Item {
-                                    required property var modelData
-                                    width: led.width
-                                    height: Math.max(memText.implicitHeight, 30) + 6
-                                    Text {
-                                        id: memText
-                                        width: parent.width - forget.width - 10
-                                        text: "#" + modelData.id + " " + modelData.tipo + " · " + modelData.texto
-                                        textFormat: Text.PlainText
-                                        color: root.bone
-                                        wrapMode: Text.WordWrap
-                                        maximumLineCount: 3
-                                        elide: Text.ElideRight
-                                        font.family: archivo.name
-                                        font.pixelSize: 13
-                                        lineHeight: 1.15
-                                    }
-                                    Botao {
-                                        id: forget
-                                        anchors.right: parent.right
-                                        label: "esquecer"
-                                        confirm: "apagar?"
-                                        danger: true
-                                        onFired: root.send("/esquecer " + modelData.id)
-                                    }
-                                }
-                            }
-                        }
-
-                        // reflexão
-                        Column {
-                            width: parent.width; spacing: 8
-                            Row {
-                                width: parent.width
-                                Label {
-                                    width: parent.width - refletir.width
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: "REFLEXÃO · " + (root.data.reflexao ?? "nenhuma ainda")
-                                }
-                                Botao { id: refletir; label: "refletir"; onFired: root.send("/refletir") }
-                            }
-                            Repeater {
-                                model: root.data.reflexoes ?? []
-                                delegate: Row {
-                                    required property var modelData
-                                    width: led.width
-                                    spacing: 6
-                                    Small {
-                                        width: parent.width - see.width - back.width - 12
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: "#" + modelData.id + " " + modelData.quando + " " + modelData.origem + (modelData.atual ? " ← atual" : "")
-                                        color: modelData.atual ? root.text1 : root.dim
-                                        elide: Text.ElideRight
-                                    }
-                                    Botao { id: see; label: "ver"; onFired: root.send("/reflexoes " + modelData.id) }
-                                    Botao {
-                                        id: back
-                                        label: "reverter"
-                                        confirm: "voltar?"
-                                        opacity: modelData.atual ? 0.3 : 1
-                                        enabled: !modelData.atual
-                                        onFired: root.send("/reverter " + modelData.id)
-                                    }
-                                }
-                            }
-                        }
-
-                        // últimas ações
-                        Column {
-                            width: parent.width; spacing: 6
-                            Label { text: "ÚLTIMAS AÇÕES" }
-                            Repeater {
-                                model: root.data.acoes ?? []
-                                delegate: Text {
-                                    required property var modelData
-                                    width: led.width
-                                    text: modelData.hora + "  " + (modelData.ok ? "▲ " : "▽ ") + modelData.texto
-                                    textFormat: Text.PlainText
-                                    color: modelData.ok ? root.text1 : root.dim
-                                    elide: Text.ElideRight
-                                    font.family: root.mono
-                                    font.pixelSize: 12
-                                }
-                            }
-                            Small { visible: (root.data.acoes ?? []).length === 0; text: "nenhuma" }
-                        }
-
-                        // a conversa e o Ultron
-                        Column {
-                            width: parent.width; spacing: 8
-                            Label { text: "CONVERSA" }
-                            Flow {
-                                width: parent.width; spacing: 8
-                                Botao { label: "limpar conversa"; confirm: "limpar mesmo?"; onFired: root.send("/limpar") }
-                                Botao { label: "encerrar o Ultron"; confirm: "encerrar?"; danger: true; onFired: root.send("/sair") }
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 
     // ---------------------------------------------------------------- só para testes
     // Ligado só com ULTRON_MENTE_TESTE=1 (o Java nunca define): a demonstração digita no campo pelo
-    // mesmo caminho do Enter, abre a gaveta e salva retratos. Sem a variável, {"t":"teste"} é ignorado.
+    // mesmo caminho do Enter e salva retratos. Sem a variável, {"t":"teste"} é ignorado.
     readonly property string portraits: Quickshell.env("ULTRON_MENTE_RETRATO") ?? ""
-    // a janela em uso (a anterior ou o HUD): o campo de texto e o que se fotografa
-    function field() { return root.hud && hudLoader.item ? hudLoader.item.campo : input; }
-    function windowFace() { return root.hud && hudLoader.item ? hudLoader.item : bigFace; }
+    // o campo de texto do HUD e o que se fotografa
+    function field() { return hudLoader.item ? hudLoader.item.campo : null; }
+    function windowFace() { return hudLoader.item; }
     function test(m) {
         const input = root.field();
+        if (!input) return;
         if (m.acao === "digitar") { input.text = String(m.texto ?? ""); input.cursorPosition = input.text.length; }
-        else if (m.acao === "enter") (root.hud ? hudLoader.item : bigFace).enter(m.shift === true);
-        else if (m.acao === "gaveta") root.drawerOpen = m.aberta === true;
+        else if (m.acao === "enter") hudLoader.item.enter(m.shift === true);
         else if (m.acao === "janela") root.windowOpen = m.aberta === true;
-        else if (m.acao === "rolar") { if (root.hud) hudLoader.item.rolarInicio(); else list.positionViewAtBeginning(); }
+        else if (m.acao === "rolar") hudLoader.item.rolarInicio();
         else if (m.acao === "retrato" && root.portraits !== "") {
             const name = String(m.nome ?? "retrato").replace(/[^a-z0-9-]/g, "");
             if (big.visible) root.windowFace().grabToImage(r => r.saveToFile(root.portraits + "/janela-" + name + ".png"));
