@@ -6,7 +6,7 @@
 // "relogio", de fora, para filmar em tempo simulado). Nada de animação livre: sem tremor, sem pressa.
 // Parâmetros em hud.json (recarrega ao salvar). Original do Ultron; nada copiado de outro projeto.
 //
-// Segurança (igual à janela anterior):
+// Segurança:
 // - o campo só produz texto para enviar(); Permitir/Negar só por clique do mouse, e só com "armado"
 //   (quem arma é o shell, 0,8 s depois do pedido); nenhuma tecla decide;
 // - tudo o que vem do Java é texto puro (PlainText): nada vira HTML, link ou ação;

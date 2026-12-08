@@ -24,7 +24,6 @@ ShellRoot {
     // ---------------------------------------------------------------- estado vindo do Java
     property string mode: "repouso"      // repouso | pensando | falando | pedindo
     property string line: ""
-    property int memories: 0
     property var data: ({})              // dados reais: modelo, memórias, reflexões, ações do dia
     property bool linked: false
     property var request: null           // pedido aberto: { id, ferramenta, motivo, exato[] }
@@ -205,7 +204,6 @@ ShellRoot {
             if (m.modo !== "falando") root.quiet();
             root.mode = String(m.modo);
             root.line = String(m.fala ?? "");
-            root.memories = Number(m.memorias) || 0;
         } else if (m.t === "voz_envelope") {
             root.envelope = (Array.isArray(m.niveis) ? m.niveis : []).slice(0, 20000)
                 .map(x => Math.max(0, Math.min(1, Number(x) || 0)));
@@ -448,7 +446,7 @@ ShellRoot {
             else Qt.callLater(() => { const f = root.asking ? root.windowFace() : root.field(); if (f) f.forceActiveFocus(); });
         }
 
-        // o HUD: só entradas e saídas; as mesmas funções da janela anterior (send, answer, setVoice)
+        // o HUD: só entradas e saídas (send, answer, setVoice)
         Loader {
             id: hudLoader
             anchors.fill: parent
